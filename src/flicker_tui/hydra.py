@@ -1,6 +1,7 @@
 """Import a complete raw stream and its native observer read index."""
 
 import re
+
 from .limits import MAX_BYTES, MAX_EVENTS, fields, integer, loads, read_file, require
 from .trace import Session, header
 

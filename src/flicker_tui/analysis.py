@@ -1,8 +1,8 @@
 """Timestamped reads -> refresh deltas -> phase summaries."""
 
-from .vt import Screen
-from .limits import require
 from .budget import evaluate
+from .limits import require
+from .vt import Screen
 
 DISCLAIMER = (
     "Estimated from PTY reads and modelled cells. Rapid restorations are candidates only. "

@@ -9,6 +9,7 @@ import struct
 import subprocess
 import termios
 import time
+
 from .limits import MAX_READ, Invalid, require
 from .trace import Session, header
 

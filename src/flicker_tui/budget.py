@@ -1,7 +1,8 @@
 """Turn phase totals into actionable CI evidence."""
 
 import math
-from .limits import require, label, integer
+
+from .limits import integer, label, require
 
 LIMITS = {
     "max_full_clears": "full_clears",

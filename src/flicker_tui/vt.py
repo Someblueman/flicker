@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from .limits import require, size, MAX_WORK
 import unicodedata
+from collections import Counter
+
+from .limits import MAX_WORK, require, size
 
 DEC_GRAPHICS = {
     "j": "┘",
