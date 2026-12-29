@@ -1,11 +1,10 @@
 import unittest
 
-from tests.reference import CASES
-
 from flicker_tui.demo import demo
 from flicker_tui.limits import Invalid
 from flicker_tui.trace import Session, header, replay
 from flicker_tui.vt import Cell, Screen
+from tests.reference import CASES
 
 
 def grid(s):

@@ -34,7 +34,7 @@ dd,td,strong{font-variant-numeric:tabular-nums}
 table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap}
 td,th{border-bottom:1px solid #e0e9e6;padding:10px;font-size:14px}
 th{font-size:11px;color:var(--mute);background:#f5f8f6}
-td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:white;max-width:145px;white-space:normal;overflow-wrap:anywhere}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:white;min-width:106px;max-width:145px;white-space:normal;overflow-wrap:anywhere}
 summary{cursor:pointer;color:var(--teal);font-weight:600;padding:10px 0}
 .bad{border-left:5px solid var(--rust);overflow-wrap:anywhere}
 .bad b,.bad h2{color:var(--rust)}

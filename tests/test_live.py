@@ -30,7 +30,7 @@ class LiveTests(unittest.TestCase):
 
     def cli(self, expected, *args):
         p = subprocess.run([*CLI, *args], capture_output=True, text=True, timeout=10)
-        self.assertEqual(p.returncode, expected, p.stderr + p.stdout[:500])
+        self.assertEqual(p.returncode, expected, p.stderr + p.stdout[-500:])
         self.assertNotIn("Traceback", p.stderr)
         return p
 
@@ -78,15 +78,20 @@ class LiveTests(unittest.TestCase):
                 self.assertNotIn("Jobs:", result.stdout + result.stderr)
 
     def test_tail_and_resized_controlling_tty(self):
-        code = """import os,sys,signal
+        code = """import os,sys,signal,time
 assert os.getsid(0)==os.getpid()==os.tcgetpgrp(0)
 assert os.isatty(0) and os.get_terminal_size()==(80,24)
 assert sys.argv[1:]==['$HOME','--json','two words']
+resized=False
 def changed(*_):
-    if os.get_terminal_size()==(140,40):
-        print('changed',flush=True)
+    global resized
+    resized=True
 signal.signal(signal.SIGWINCH,changed)
 print('ready',flush=True)
+while not resized:
+    time.sleep(.001)
+assert os.get_terminal_size()==(140,40)
+print('changed',flush=True)
 input()
 print('end',end='')
 """
