@@ -1,35 +1,27 @@
-"""A bounded VT emulator for acceptance evidence.
-
-It applies the escape sequences Hydra's presenter and tmux emit, keeps text
-attributes so snapshots retain colour, and counts the events the flicker
-check needs: full-screen clears, cells rewritten with an identical glyph and
-attributes, cursor placements that paint nothing, and glyphs that disappear
-and reappear within a few frames.
-"""
+"""Incremental VT subset derived from Hydra. See ORIGIN.md."""
 
 from __future__ import annotations
 
-import html
+from collections import Counter
+from .limits import require, size, MAX_WORK
 import unicodedata
 
-DEC_GRAPHICS = {"j": "┘", "k": "┐", "l": "┌", "m": "└", "n": "┼", "q": "─", "t": "├",
-                "u": "┤", "v": "┴", "w": "┬", "x": "│", "a": "▒", "`": "◆"}
+DEC_GRAPHICS = {
+    "j": "┘",
+    "k": "┐",
+    "l": "┌",
+    "m": "└",
+    "n": "┼",
+    "q": "─",
+    "t": "├",
+    "u": "┤",
+    "v": "┴",
+    "w": "┬",
+    "x": "│",
+    "a": "▒",
+    "`": "◆",
+}
 BLINK_NS = 100_000_000
-COLOURS16 = ["#000", "#a00", "#0a0", "#a50", "#00a", "#a0a", "#0aa", "#aaa",
-             "#555", "#f55", "#5f5", "#ff5", "#55f", "#f5f", "#5ff", "#fff"]
-
-
-def colour_css(value: int | None) -> str:
-    if value is None:
-        return ""
-    if value < 16:
-        return COLOURS16[value]
-    if value < 232:
-        value -= 16
-        r, g, b = value // 36, value // 6 % 6, value % 6
-        return "#%02x%02x%02x" % tuple(0 if c == 0 else 55 + c * 40 for c in (r, g, b))
-    grey = 8 + (value - 232) * 10
-    return "#%02x%02x%02x" % (grey, grey, grey)
 
 
 class Cell:
@@ -40,8 +32,23 @@ class Cell:
         self.bold = self.dim = self.reverse = self.underline = False
 
     def same(self, other: "Cell") -> bool:
-        return (self.glyph, self.fg, self.bg, self.bold, self.dim, self.reverse, self.underline) == (
-            other.glyph, other.fg, other.bg, other.bold, other.dim, other.reverse, other.underline)
+        return (
+            self.glyph,
+            self.fg,
+            self.bg,
+            self.bold,
+            self.dim,
+            self.reverse,
+            self.underline,
+        ) == (
+            other.glyph,
+            other.fg,
+            other.bg,
+            other.bold,
+            other.dim,
+            other.reverse,
+            other.underline,
+        )
 
     def copy_from(self, other: "Cell") -> None:
         for name in self.__slots__:
@@ -51,7 +58,12 @@ class Cell:
 class Screen:
     """Primary and alternate buffers, DEC private modes and SGR attributes."""
 
-    def __init__(self, cols: int, rows: int) -> None:
+    def __init__(self, cols: int, rows: int, rapid_ns=BLINK_NS) -> None:
+        size([cols, rows])
+        self.work = 0
+        self.rapid_ns = rapid_ns
+        self.heat = Counter()
+        self.warnings = set()
         self.cols, self.rows = cols, rows
         self.primary = [[Cell() for _ in range(cols)] for _ in range(rows)]
         self.alternate = [[Cell() for _ in range(cols)] for _ in range(rows)]
@@ -66,11 +78,19 @@ class Screen:
         self.state = "ground"
         self.params = ""
         self.intermediate = ""
-        self.osc = bytearray()
+        self.string_length = 0
         self.utf8 = bytearray()
         self.now_ns = 0  # set by a replaying analyser before each feed
-        self.metrics = {"full_clears": 0, "writes": 0, "identical_rewrites": 0,
-                        "idle_cursor_moves": 0, "blinks": 0, "scrolls": 0}
+        self.metrics = {
+            "full_clears": 0,
+            "writes": 0,
+            "unchanged": 0,
+            "resets": 0,
+            "switches": 0,
+            "idle_cursor_moves": 0,
+            "rapid": 0,
+            "scrolls": 0,
+        }
         self._moved_without_write = False
         self._erased: dict[tuple[int, int], tuple[str, int]] = {}
 
@@ -80,6 +100,11 @@ class Screen:
         return self.alternate if self.alt_active else self.primary
 
     def resize(self, cols: int, rows: int) -> None:
+        size([cols, rows])
+        self.charge(2 * cols * rows)
+        self._erased.clear()
+        self.pending_wrap = False
+        self.saved = (min(self.saved[0], cols - 1), min(self.saved[1], rows - 1))
         for name in ("primary", "alternate"):
             old = getattr(self, name)
             new = [[Cell() for _ in range(cols)] for _ in range(rows)]
@@ -94,30 +119,16 @@ class Screen:
     def new_frame(self) -> None:
         self._flush_idle_move()
 
-    # Output -----------------------------------------------------------------
-    def html(self, title: str = "") -> str:
-        out = ['<!doctype html><meta charset="utf-8"><title>', html.escape(title), "</title>",
-               "<style>body{background:#111;color:#ddd;font:13px/1.25 monospace}"
-               "pre{white-space:pre}.b{font-weight:bold}.d{opacity:.6}.u{text-decoration:underline}</style>",
-               "<pre>"]
-        for row in self.cells:
-            for cell in row:
-                if cell.width == 0:
-                    continue
-                fg, bg = cell.fg, cell.bg
-                if cell.reverse:
-                    fg, bg = (bg if bg is not None else 0), (fg if fg is not None else 7)
-                style = ""
-                if fg is not None:
-                    style += f"color:{colour_css(fg)};"
-                if bg is not None:
-                    style += f"background:{colour_css(bg)};"
-                classes = " ".join(c for c, on in (("b", cell.bold), ("d", cell.dim), ("u", cell.underline)) if on)
-                opening = f'<span style="{style}" class="{classes}">' if style or classes else ""
-                out.append(opening + html.escape(cell.glyph) + ("</span>" if opening else ""))
-            out.append("\n")
-        out.append("</pre>")
-        return "".join(out)
+    def text(self):
+        return "\n".join("".join(c.glyph for c in row) for row in self.cells)
+
+    def charge(self, units):
+        self.work += units
+        require(self.work <= MAX_WORK, "model work limit exceeded")
+
+    def finish(self):
+        self.new_frame()
+        require(self.state == "ground" and not self.utf8, "unfinished terminal sequence")
 
     # Feeding ----------------------------------------------------------------
     def feed(self, data: bytes) -> None:
@@ -125,6 +136,9 @@ class Screen:
             self._byte(byte)
 
     def _byte(self, b: int) -> None:
+        if self.state.startswith(("osc", "string")):
+            self.string_length += 1
+            require(self.string_length <= 8192, "control string limit exceeded")
         if self.state == "ground":
             self._ground(b)
         elif self.state == "esc":
@@ -137,7 +151,7 @@ class Screen:
             elif b == 0x1B:
                 self.state = "osc_esc"
             else:
-                self.osc.append(b)
+                pass
         elif self.state == "osc_esc":
             self.state = "ground" if b == ord("\\") else "osc"
         elif self.state == "string":
@@ -160,10 +174,12 @@ class Screen:
                     try:
                         self._print(self.utf8.decode("utf-8"))
                     except UnicodeDecodeError:
+                        self.warnings.add("invalid UTF-8")
                         self._print("?")
                     self.utf8.clear()
                 return
             self.utf8.clear()
+            self.warnings.add("invalid UTF-8")
             self._print("?")
         if b == 0x1B:
             self.state = "esc"
@@ -185,6 +201,8 @@ class Screen:
             self.utf8.append(b)
         elif b < 0x80:
             self._print(chr(b))
+        else:
+            self.warnings.add("invalid UTF-8")
 
     def _escape(self, b: int) -> None:
         c = chr(b)
@@ -192,9 +210,10 @@ class Screen:
         if c == "[":
             self.state, self.params, self.intermediate = "csi", "", ""
         elif c == "]":
-            self.state, self.osc = "osc", bytearray()
+            self.state, self.string_length = "osc", 0
         elif c in "PX^_":
-            self.state = "string"
+            self.state, self.string_length = "string", 0
+            self.warnings.add("ignored control string")
         elif c == "(":
             self.state = "charset"
         elif c == ")":
@@ -208,22 +227,27 @@ class Screen:
             if self.y == self.top:
                 self._scroll(-1)
             else:
-                self.y -= 1
+                self.y = max(0, self.y - 1)
         elif c == "D":
             self._linefeed()
         elif c == "E":
             self.x = 0
             self._linefeed()
         elif c == "c":
+            self.new_frame()
+            self.charge(2 * self.cols * self.rows)
+            work, heat, warnings = self.work, self.heat, self.warnings
             metrics, now_ns = self.metrics, self.now_ns
-            self.__init__(self.cols, self.rows)  # RIS: full reset
+            self.__init__(self.cols, self.rows, self.rapid_ns)  # RIS: full reset
             self.metrics, self.now_ns = metrics, now_ns  # the measurement goes on
-            self.metrics["full_clears"] += 1
-        elif c == "=" or c == ">":
-            return
+            self.work, self.heat, self.warnings = work, heat, warnings
+            self.metrics["resets"] += 1
+        elif c not in "=>":
+            self.warnings.add("unsupported ESC")
 
     def _csi(self, b: int) -> None:
         c = chr(b)
+        require(len(self.params) + len(self.intermediate) < 256, "CSI length limit exceeded")
         if 0x30 <= b <= 0x3F:
             self.params += c
             return
@@ -232,19 +256,35 @@ class Screen:
             return
         self.state = "ground"
         if b < 0x40 or b > 0x7E:
+            self.warnings.add("invalid CSI")
             return
         private = self.params[:1] in ("?", ">", "=", "<")
         raw = self.params[1:] if private else self.params
+        if self.intermediate or any(not (p.isdigit() or not p) for p in raw.split(";")):
+            self.warnings.add("unsupported CSI syntax")
+            return
         values = [int(p) if p.isdigit() else 0 for p in raw.split(";")] if raw else []
+        require(
+            len(values) <= 64 and all(v <= 65535 for v in values), "CSI parameter limit exceeded"
+        )
         n = values[0] if values and values[0] else 1
         if private:
-            if c in "hl":
+            if c in "hl" and self.params.startswith("?"):
                 self._private_mode(values, c == "h")
+            else:
+                self.warnings.add("unsupported private CSI")
             return
+        if c in "LMST":
+            n = min(n, self.rows)
+        elif c in "@P":
+            n = min(n, self.cols)
         if c in "Hf":
             row = values[0] if values else 1
             col = values[1] if len(values) > 1 else 1
-            self._move(max(0, min(self.cols - 1, (col or 1) - 1)), max(0, min(self.rows - 1, (row or 1) - 1)))
+            self._move(
+                max(0, min(self.cols - 1, (col or 1) - 1)),
+                max(0, min(self.rows - 1, (row or 1) - 1)),
+            )
         elif c == "A":
             self._move(self.x, max(self.top, self.y - n))
         elif c == "B":
@@ -285,37 +325,49 @@ class Screen:
                 self._scroll(-1)
         elif c == "X":
             for x in range(self.x, min(self.cols, self.x + n)):
-                self._write_cell(x, self.y, " ", 1)
+                self._write_cell(x, self.y, " ", 1, erase=True)
         elif c == "P":
+            self._erased.clear()
+            self.charge(self.cols)
             row = self.cells[self.y]
-            del row[self.x:self.x + n]
+            del row[self.x : self.x + n]
             row.extend(Cell() for _ in range(self.cols - len(row)))
         elif c == "@":
+            self._erased.clear()
+            self.charge(self.cols)
             row = self.cells[self.y]
-            for _ in range(n):
-                row.insert(self.x, Cell())
-            del row[self.cols:]
+            row[self.x : self.x] = [Cell() for _ in range(n)]
+            del row[self.cols :]
         elif c == "s":
             self.saved = (self.x, self.y)
         elif c == "u":
             self.x, self.y = self.saved
-        elif c == "b":
-            return
+        else:
+            self.warnings.add("unsupported CSI")
 
     def _private_mode(self, values: list[int], on: bool) -> None:
         for v in values:
             if v in (1049, 1047, 47):
+                if on != self.alt_active:
+                    self.metrics["switches"] += 1
+                    self._erased.clear()
+                    self.pending_wrap = False
                 if on and not self.alt_active:
                     self.alt_active = True
                     if v == 1049:
                         self.saved = (self.x, self.y)
-                    self._erase_display(2)
+                    self.charge(self.cols * self.rows)
+                    self.alternate = [[Cell() for _ in range(self.cols)] for _ in range(self.rows)]
                 elif not on and self.alt_active:
                     self.alt_active = False
                     if v == 1049:
                         self.x, self.y = self.saved
             elif v == 25:
                 self.cursor_visible = on
+            elif v == 2026:
+                self.warnings.add("synchronized output grouped by reads")
+            elif v not in (1000, 1002, 1003, 1004, 1006, 2004, 1):
+                self.warnings.add("unsupported private mode")
 
     # Painting ---------------------------------------------------------------
     def _move(self, x: int, y: int) -> None:
@@ -337,28 +389,41 @@ class Screen:
 
     def _scroll(self, direction: int) -> None:
         self.metrics["scrolls"] += 1
+        self._erased.clear()
         cells = self.cells
-        region = cells[self.top:self.bottom + 1]
+        self.charge(self.cols + self.rows)
+        region = cells[self.top : self.bottom + 1]
         if direction > 0:
             region = region[1:] + [[Cell() for _ in range(self.cols)]]
         else:
             region = [[Cell() for _ in range(self.cols)]] + region[:-1]
-        cells[self.top:self.bottom + 1] = region
+        cells[self.top : self.bottom + 1] = region
 
     def _insert_lines(self, n: int) -> None:
+        self._erased.clear()
+        if not self.top <= self.y <= self.bottom:
+            return
+        n = min(n, self.bottom - self.y + 1)
+        self.charge((self.cols + self.rows) * n)
         cells = self.cells
         for _ in range(n):
             del cells[self.bottom]
             cells.insert(self.y, [Cell() for _ in range(self.cols)])
 
     def _delete_lines(self, n: int) -> None:
+        self._erased.clear()
+        if not self.top <= self.y <= self.bottom:
+            return
+        n = min(n, self.bottom - self.y + 1)
+        self.charge((self.cols + self.rows) * n)
         cells = self.cells
         for _ in range(n):
             del cells[self.y]
             cells.insert(self.bottom, [Cell() for _ in range(self.cols)])
 
     def _erase_display(self, mode: int) -> None:
-        if mode in (2, 3):
+        if mode == 2:
+            self._erased.clear()
             self.metrics["full_clears"] += 1
             for y in range(self.rows):
                 for x in range(self.cols):
@@ -374,15 +439,31 @@ class Screen:
                 for x in range(self.cols):
                     self._write_cell(x, y, " ", 1, erase=True)
 
+        elif mode != 3:
+            self.warnings.add("unsupported ED")
+
     def _erase_line(self, mode: int) -> None:
-        start, end = (self.x, self.cols) if mode == 0 else (0, self.x + 1) if mode == 1 else (0, self.cols)
+        if mode not in (0, 1, 2):
+            self.warnings.add("unsupported EL")
+            return
+        start, end = (
+            (self.x, self.cols) if mode == 0 else (0, self.x + 1) if mode == 1 else (0, self.cols)
+        )
         for x in range(start, end):
             self._write_cell(x, self.y, " ", 1, erase=True)
 
     def _print(self, glyph: str) -> None:
         width = 2 if unicodedata.east_asian_width(glyph) in ("W", "F") else 1
         if unicodedata.combining(glyph):
+            x = self.x if self.pending_wrap else self.x - 1
+            if x >= 0 and not self.cells[self.y][x].width:
+                x -= 1
+            if x >= 0:
+                base = self.cells[self.y][x]
+                require(len(base.glyph) < 64, "combining sequence limit exceeded")
+                self._write_cell(x, self.y, base.glyph + glyph, base.width)
             return
+        width = min(width, self.cols)
         if (self.g0_graphics or self.shift_graphics) and glyph in DEC_GRAPHICS:
             glyph = DEC_GRAPHICS[glyph]
         if self.pending_wrap or self.x + width > self.cols:
@@ -396,8 +477,9 @@ class Screen:
             self.x = self.cols - 1
             self.pending_wrap = True
 
-    def _write_cell(self, x: int, y: int, glyph: str, width: int, erase: bool = False,
-                    full: bool = False) -> None:
+    def _write_cell(
+        self, x: int, y: int, glyph: str, width: int, erase: bool = False, full: bool = False
+    ) -> None:
         """A blink is content removed by an erase sequence (EL, partial ED) and
         painted back identically within BLINK_NS; a full clear is counted on
         its own, so the one repaint a resize needs is not a blink."""
@@ -411,16 +493,18 @@ class Screen:
         if erase:
             new.bold = new.dim = new.reverse = new.underline = False
             new.fg = None
+        self.charge(1)
         self.metrics["writes"] += 1
         key = (x, y)
         if cell.same(new) and cell.width == width:
-            self.metrics["identical_rewrites"] += 1
+            self.heat[y * self.cols + x] += 1
+            self.metrics["unchanged"] += 1
         elif erase and not full and cell.glyph not in (" ", ""):
             self._erased[key] = (cell.glyph, self.now_ns)
         elif glyph != " " and key in self._erased:
             before, when = self._erased.pop(key)
-            if before == glyph and self.now_ns - when <= BLINK_NS:
-                self.metrics["blinks"] += 1
+            if before == glyph and self.now_ns - when <= self.rapid_ns:
+                self.metrics["rapid"] += 1
         cell.copy_from(new)
 
     def _sgr(self, values: list[int]) -> None:
@@ -460,7 +544,11 @@ class Screen:
                     setattr(self.attr, "fg" if v == 38 else "bg", values[i + 2])
                     i += 2
                 elif values[i + 1] == 2 and i + 4 < len(values):
-                    r, g, b = values[i + 2:i + 5]
-                    setattr(self.attr, "fg" if v == 38 else "bg", 16 + 36 * (r // 51) + 6 * (g // 51) + b // 51)
+                    r, g, b = values[i + 2 : i + 5]
+                    setattr(self.attr, "fg" if v == 38 else "bg", (r, g, b))
                     i += 4
+                else:
+                    self.warnings.add("unsupported colour")
+            else:
+                self.warnings.add("unsupported SGR")
             i += 1
