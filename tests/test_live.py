@@ -1,0 +1,234 @@
+"""Use real PTYs and disposable paths only. No network or external TUIs."""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from flicker_tui import capture, trace
+
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE = ROOT / "examples" / "counter.py"
+PLAN = EXAMPLE.with_suffix(".json")
+PY = sys.executable
+CLI = [PY, "-m", "flicker_tui"]
+
+
+class LiveTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.tmp = Path(directory.name)
+        self.scenario = self.tmp / "scenario"
+        self.pid = self.tmp / "pid"
+
+    def cli(self, expected, *args):
+        p = subprocess.run([*CLI, *args], capture_output=True, text=True, timeout=10)
+        self.assertEqual(p.returncode, expected, p.stderr + p.stdout[:500])
+        self.assertNotIn("Traceback", p.stderr)
+        return p
+
+    def plan(self, steps, timeout=2500, budgets=None):
+        self.scenario.write_text(
+            json.dumps(
+                dict(
+                    version=1, steps=steps, timeout_ms=timeout, size=[80, 24], budgets=budgets or {}
+                )
+            )
+        )
+        return ["test", "--scenario", self.scenario, "--json", "-", "--", PY, "-c"]
+
+    def assert_gone(self):
+        pid = int(self.pid.read_text())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_two_renderers(self):
+        for i in range(4):
+            for mode, code, writes in [("efficient", 0, 1), ("wasteful", 1, 1927)]:
+                record = self.tmp / f"{mode}{i}"
+                result = self.cli(
+                    code,
+                    "test",
+                    "--scenario",
+                    PLAN,
+                    "--json",
+                    "-",
+                    "--record",
+                    record,
+                    "--",
+                    PY,
+                    EXAMPLE,
+                    mode,
+                )
+                report = json.loads(result.stdout)
+                self.assertEqual(report["phases"]["update"]["writes"], writes)
+                self.assertEqual(len(report["failures"]), 2 * code)
+                self.assertEqual(report["termination"]["status"], 0)
+                self.assertEqual(
+                    report, json.loads(self.cli(code, "replay", record, "--json", "-").stdout)
+                )
+                self.assertIn("secrets", result.stderr)
+                self.assertNotIn("Jobs:", result.stdout + result.stderr)
+
+    def test_tail_and_resized_controlling_tty(self):
+        code = """import os,sys,signal
+assert os.getsid(0)==os.getpid()==os.tcgetpgrp(0)
+assert os.isatty(0) and os.get_terminal_size()==(80,24)
+assert sys.argv[1:]==['$HOME','--json','two words']
+def changed(*_):
+    if os.get_terminal_size()==(140,40):
+        print('changed',flush=True)
+signal.signal(signal.SIGWINCH,changed)
+print('ready',flush=True)
+input()
+print('end',end='')
+"""
+        args = self.plan(
+            [
+                {"wait_for": "ready"},
+                {"phase": "grow"},
+                {"resize": [140, 40]},
+                {"wait_for": "changed"},
+                {"phase": "shutdown"},
+                {"send": "q\n"},
+            ]
+        )
+        r = json.loads(self.cli(0, *args, code, "$HOME", "--json", "two words").stdout)
+        self.assertEqual(r["phases"]["grow"]["timeline"][0]["size"], [140, 40])
+        self.assertEqual(r["phases"]["shutdown"]["writes"], 3)
+
+    def test_silent_idle(self):
+        args = self.plan(
+            [
+                {"wait_for": "Jobs: 7"},
+                {"phase": "idle"},
+                {"observe_ms": 55},
+                {"phase": "shutdown"},
+                {"send": "q\n"},
+            ],
+            budgets={"idle": {"max_writes": 0}},
+        )
+        r = json.loads(self.cli(0, *args[:-1], EXAMPLE, "efficient").stdout)
+        idle = r["phases"]["idle"]
+        self.assertEqual((idle["frames"], idle["bytes"], idle["writes"]), (0, 0, 0))
+        self.assertGreaterEqual(idle["elapsed_ns"], 55_000_000)
+
+    def test_echo_and_stale_wait(self):
+        for marker in ("SECRET", "ready"):
+            args = self.plan(
+                [
+                    {"wait_for": "ready"},
+                    {"phase": "change"},
+                    {"send": "SECRET\n"},
+                    {"wait_for": marker},
+                ],
+                400,
+            )
+            p = self.cli(2, *args, "import time;print('ready',flush=True);input();time.sleep(5)")
+            r = json.loads(p.stdout)
+            self.assertIn("timeout", r["error"])
+            self.assertEqual(r["phases"]["change"]["bytes"], 0)
+            self.assertNotIn("SECRET", p.stdout + p.stderr)
+
+    def test_unobserved(self):
+        args = self.plan(
+            [{"wait_for": "ready"}, {"phase": "change"}, {"send": "x\n"}],
+            budgets={"change": {"max_writes": 10}},
+        )
+        r = json.loads(self.cli(2, *args, "print('ready',flush=True);input()").stdout)
+        self.assertIn("no observed paint", r["error"])
+
+    def test_failure_privacy(self):
+        secret = "TOKEN_DO_NOT_LOG\x1b[31m"
+        for args in (
+            ["profile", "--", secret],
+            ["test", "--scenario", PLAN, "--", secret],
+            ["profile", "--", PY, "-c", "import sys;print(sys.argv[1]);sys.exit(3)", secret],
+            ["profile", "--size", secret, "--", PY],
+            ["replay", self.scenario],
+            ["demo", "--" + secret],
+        ):
+            p = self.cli(2, args[0], "--json", "-", *args[1:])
+            self.assertNotIn("TOKEN_DO_NOT_LOG", p.stdout + p.stderr)
+            self.assertEqual(json.loads(p.stdout)["exit_code"], 2)
+
+    def test_long_lived_and_timeout_cleanup(self):
+        code = """import os,signal,sys,time
+signal.signal(signal.SIGTERM,signal.SIG_IGN)
+with open(sys.argv[1],'w') as f: f.write(str(os.getpid()))
+print('ready',flush=True)
+time.sleep(60)
+"""
+        for expected, args in [
+            (0, ["profile", "--duration", "0.4", "--json", "-", "--", PY, "-c"]),
+            (2, self.plan([{"wait_for": "missing"}], 400)),
+        ]:
+            r = json.loads(self.cli(expected, *args, code, self.pid).stdout)
+            self.assertEqual(r["termination"]["status"], -signal.SIGKILL)
+            if expected == 0:
+                self.assertEqual(r["termination"]["reason"], "duration")
+            else:
+                self.assertIn("timeout", r["error"])
+            self.assert_gone()
+
+    def test_interruption(self):
+        code = "import time,os,sys;open(sys.argv[1],'w').write(str(os.getpid()));time.sleep(60)"
+        with subprocess.Popen(
+            [*CLI, "profile", "--duration", "30", "--json", "-", "--", PY, "-c", code, self.pid],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        ) as p:
+            for _ in range(300):
+                if self.pid.exists() and self.pid.stat().st_size:
+                    break
+                time.sleep(0.01)
+            p.send_signal(signal.SIGINT)
+            out, err = p.communicate(timeout=4)
+            self.assertEqual(json.loads(out)["error"], "interrupted", err)
+            self.assert_gone()
+
+    def test_saved_screen_and_short_writes(self):
+        steps = [
+            {"wait_for": "Jobs: 7"},
+            {"phase": "change"},
+            {"send": "n\n"},
+            {"wait_for": "Jobs: 8"},
+            {"phase": "shutdown"},
+            {"send": "q\n"},
+        ]
+        write = os.write
+        with patch("flicker_tui.capture.os.write", side_effect=lambda fd, b: write(fd, b[:1])):
+            s, r = capture.capture(
+                [PY, EXAMPLE, "wasteful"],
+                [80, 24],
+                3_000_000_000,
+                steps,
+                {"change": {"max_full_clears": 0}},
+                ["change"],
+            )
+        self.assertEqual(r["exit_code"], 1, r["error"])
+        record = self.tmp / "raw"
+        s.save(record, r)
+        offline, report = trace.load(record)
+        self.assertEqual(r, report)
+        live = s.analysis.screen
+        replayed = offline.analysis.screen
+        self.assertEqual(
+            (live.x, live.y, live.cursor_visible), (replayed.x, replayed.y, replayed.cursor_visible)
+        )
+        for row, other in zip(live.cells, replayed.cells, strict=True):
+            for a, b in zip(row, other, strict=True):
+                self.assertTrue(a.same(b) and a.width == b.width)
+
+    def test_live_cap(self):
+        with patch("flicker_tui.trace.MAX_BYTES", 30):
+            _, r = capture.capture([PY, "-c", "print('x'*99)"], [80, 24], 2_000_000_000)
+        self.assertEqual(r["exit_code"], 2)
+        self.assertIn("byte limit", r["error"])

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "size": [80, 24],
+  "timeout_ms": 5000,
+  "steps": [
+    {"wait_for": "constant"},
+    {"observe_ms": 250},
+    {"phase": "steady"},
+    {"observe_ms": 1200},
+    {"phase": "shutdown"},
+    {"send": "\u0003"}
+  ],
+  "budgets": {}
+}
