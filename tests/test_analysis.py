@@ -1,6 +1,6 @@
 import unittest
 
-from reference import CASES
+from tests.reference import CASES
 
 from flicker_tui.demo import demo
 from flicker_tui.limits import Invalid

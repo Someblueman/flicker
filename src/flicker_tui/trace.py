@@ -102,7 +102,10 @@ def replay(lines):
     session = None
     end = None
     digest = hashlib.sha256()
+    remaining = 16 * 1024 * 1024
     for line in lines:
+        remaining -= len(line)
+        require(remaining >= 0, "trace file limit exceeded")
         require(end is None and len(line) <= 100_000, "extra data or trace line limit exceeded")
         item = loads(line)
         require(type(item) is dict, "invalid trace object")

@@ -35,6 +35,7 @@ class Analysis:
             frames=0,
             bytes=0,
             timeline=[],
+            resizes=[],
             worst_unchanged_per_screen=None,
             mean_unchanged_per_screen=None,
             **dict.fromkeys(self.screen.metrics, 0),
@@ -43,6 +44,7 @@ class Analysis:
     def resize(self, ns, size):
         self.flush()
         self.screen.resize(*size)
+        self.current["resizes"].append({"ns": ns, "size": size})
 
     def output(self, ns, data):
         if self.pending and ns - self.pending["end_ns"] > self.header["gap_ns"]:

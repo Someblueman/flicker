@@ -14,7 +14,7 @@ LIMITS = {
 
 def validate(budgets):
     require(type(budgets) is dict and len(budgets) <= 128, "invalid budgets")
-    for name, limits in budgets.items():
+    for name, limits in sorted(budgets.items()):
         label(name)
         require(type(limits) is dict and limits, "empty or invalid budget")
         for key, value in limits.items():
@@ -30,10 +30,10 @@ def validate(budgets):
 
 def evaluate(phases, budgets):
     failures = []
-    for name, limits in budgets.items():
+    for name, limits in sorted(budgets.items()):
         require(name in phases, "missing budget phase")
         phase = phases[name]
-        for key, limit in limits.items():
+        for key, limit in sorted(limits.items()):
             metric = LIMITS[key]
             relative = metric == "unchanged_per_screen"
             observed = phase["worst_unchanged_per_screen" if relative else metric]

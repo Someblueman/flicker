@@ -169,6 +169,19 @@ def detail(r):
         )
         + "</section>"
     )
+    resizes = [
+        (name, event["ns"], "×".join(map(str, event["size"])))
+        for name, p in r["phases"].items()
+        for event in p["resizes"]
+    ]
+    if resizes:
+        body += (
+            "<details><summary>Size changes · "
+            + str(len(resizes))
+            + "</summary>"
+            + table("Phase|Time ns|New size", resizes)
+            + "</details>"
+        )
     body += timeline(r) + "<section><h2>Most writes in one refresh</h2>" + heatmap(r) + "</section>"
     h, end = r["settings"], r["termination"]
     body += f"""<p>Gap {h["gap_ns"] / 1e6:g} ms · rapid window {h["rapid_ns"] / 1e6:g} ms ·

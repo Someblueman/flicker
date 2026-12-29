@@ -129,3 +129,14 @@ class FormatTests(unittest.TestCase):
         self.assertIn("columns 0–5: 1 each", report)
         self.assertNotIn("<script>", report)
         self.assertEqual(safe("\x1b\n\u202eOK"), "???OK")
+
+    def test_multiple_failures_replay_in_stable_order(self):
+        s = trace.Session(
+            trace.header([2, 2], budgets={"startup": {"max_writes": 0, "max_full_clears": 0}})
+        )
+        s.event("output", 0, b"\x1b[2J")
+        s.event("resize", 1, [4, 5])
+        r = s.finish(2, "exit", 0)
+        self.assertEqual(r["phases"]["startup"]["resizes"], [dict(ns=1, size=[4, 5])])
+        self.assertEqual(trace.replay(s.lines(r["termination"]))[1], r)
+        self.assertIn("Size changes", html(r))
