@@ -162,3 +162,13 @@ class AnalysisTests(unittest.TestCase):
         )
         with self.assertRaises(Invalid):
             play([], budgets={"startup": {"max_unchanged_per_screen": 0}})
+
+    def test_style_visibility_and_wide_edges(self):
+        s, r = play([("output", 0, b"A\r\x1b[3mA\r\x1b[9mA\r\x1b[8mA")])
+        self.assertEqual(r["worst"]["unchanged"], 0)
+        self.assertEqual(s.analysis.screen.text().strip(), "")
+        for data, expected in [("界\x1b[2Gx", " x"), ("界\rx", "x "), ("界\x1b[2G\x1b[K", "  ")]:
+            s, r = play([("output", 0, data.encode())], [2, 1])
+            self.assertEqual(s.analysis.screen.text(), expected)
+        s, r = play([("output", 0, b"\x1b[?7l1234")], [2, 1])
+        self.assertEqual(s.analysis.screen.text(), "14")

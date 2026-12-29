@@ -225,10 +225,37 @@ time.sleep(60)
         )
         for row, other in zip(live.cells, replayed.cells, strict=True):
             for a, b in zip(row, other, strict=True):
-                self.assertTrue(a.same(b) and a.width == b.width)
+                self.assertEqual(a, b)
 
     def test_live_cap(self):
         with patch("flicker_tui.trace.MAX_BYTES", 30):
             _, r = capture.capture([PY, "-c", "print('x'*99)"], [80, 24], 2_000_000_000)
         self.assertEqual(r["exit_code"], 2)
         self.assertIn("byte limit", r["error"])
+
+    def test_group_member_after_normal_exit(self):
+        # A helper can close its PTY handles and outlive the leader. Its TERM
+        # handler proves teardown reached the group even after a clean EOF.
+        code = """import os,signal,sys,time
+r,w=os.pipe()
+if os.fork():
+    os.close(w)
+    os.read(r,1)
+    sys.exit(0)
+def done(*_):
+    with open(sys.argv[1],'w') as f: f.write('stopped')
+    os._exit(0)
+signal.signal(signal.SIGHUP,signal.SIG_IGN)
+signal.signal(signal.SIGTERM,done)
+for fd in range(3): os.close(fd)
+os.write(w,b'1')
+time.sleep(4)
+"""
+        self.cli(0, "profile", "--duration", "2", "--", PY, "-c", code, self.pid)
+        self.assertEqual(self.pid.read_text(), "stopped")
+
+    def test_exit_and_incomplete_stream(self):
+        for code, status in [("raise SystemExit(7)", 7), ("print('\\x1b[',end='')", 0)]:
+            r = json.loads(self.cli(2, "profile", "--json", "-", "--", PY, "-c", code).stdout)
+            self.assertEqual(r["termination"]["status"], status)
+            self.assertIsNotNone(r["error"])

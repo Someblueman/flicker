@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections import Counter
+from dataclasses import dataclass
 
 from .limits import MAX_WORK, require, size
 
@@ -25,35 +26,35 @@ DEC_GRAPHICS = {
 BLINK_NS = 100_000_000
 
 
+@dataclass(slots=True)
 class Cell:
-    __slots__ = ("glyph", "fg", "bg", "bold", "dim", "reverse", "underline", "width")
+    # Published cells are never mutated. Only the current SGR pen is mutable.
+    glyph: str = " "
+    width: int = 1
+    fg: int | tuple | None = None
+    bg: int | tuple | None = None
+    bold: bool = False
+    dim: bool = False
+    reverse: bool = False
+    underline: bool = False
+    italic: bool = False
+    strike: bool = False
+    hidden: bool = False
 
-    def __init__(self) -> None:
-        self.glyph, self.fg, self.bg, self.width = " ", None, None, 1
-        self.bold = self.dim = self.reverse = self.underline = False
-
-    def same(self, other: "Cell") -> bool:
-        return (
-            self.glyph,
+    def painted(self, glyph, width):
+        return Cell(
+            glyph,
+            width,
             self.fg,
             self.bg,
             self.bold,
             self.dim,
             self.reverse,
             self.underline,
-        ) == (
-            other.glyph,
-            other.fg,
-            other.bg,
-            other.bold,
-            other.dim,
-            other.reverse,
-            other.underline,
+            self.italic,
+            self.strike,
+            self.hidden,
         )
-
-    def copy_from(self, other: "Cell") -> None:
-        for name in self.__slots__:
-            setattr(self, name, getattr(other, name))
 
 
 class Screen:
@@ -75,6 +76,8 @@ class Screen:
         self.pending_wrap = False
         self.cursor_visible = True
         self.attr = Cell()
+        self.blank = Cell()
+        self.autowrap = True
         self.g0_graphics = self.shift_graphics = False
         self.state = "ground"
         self.params = ""
@@ -110,8 +113,10 @@ class Screen:
             old = getattr(self, name)
             new = [[Cell() for _ in range(cols)] for _ in range(rows)]
             for y in range(min(rows, len(old))):
-                for x in range(min(cols, len(old[y]))):
-                    new[y][x].copy_from(old[y][x])
+                n = min(cols, len(old[y]))
+                new[y][:n] = old[y][:n]
+                if new[y][-1].width == 2:
+                    new[y][-1] = Cell()
             setattr(self, name, new)
         self.cols, self.rows = cols, rows
         self.top, self.bottom = 0, rows - 1
@@ -121,7 +126,9 @@ class Screen:
         self._flush_idle_move()
 
     def text(self):
-        return "\n".join("".join(c.glyph for c in row) for row in self.cells)
+        return "\n".join(
+            "".join((" " * c.width if c.hidden else c.glyph) for c in row) for row in self.cells
+        )
 
     def charge(self, units):
         self.work += units
@@ -151,8 +158,6 @@ class Screen:
                 self.state = "ground"
             elif b == 0x1B:
                 self.state = "osc_esc"
-            else:
-                pass
         elif self.state == "osc_esc":
             self.state = "ground" if b == ord("\\") else "osc"
         elif self.state == "string":
@@ -212,6 +217,7 @@ class Screen:
             self.state, self.params, self.intermediate = "csi", "", ""
         elif c == "]":
             self.state, self.string_length = "osc", 0
+            self.warnings.add("ignored OSC")
         elif c in "PX^_":
             self.state, self.string_length = "string", 0
             self.warnings.add("ignored control string")
@@ -325,20 +331,25 @@ class Screen:
             for _ in range(n):
                 self._scroll(-1)
         elif c == "X":
+            self._repair_edges(self.y, self.x, min(self.cols, self.x + n))
             for x in range(self.x, min(self.cols, self.x + n)):
                 self._write_cell(x, self.y, " ", 1, erase=True)
         elif c == "P":
             self._erased.clear()
             self.charge(self.cols)
             row = self.cells[self.y]
+            self._repair_edges(self.y, self.x, min(self.cols, self.x + n))
             del row[self.x : self.x + n]
             row.extend(Cell() for _ in range(self.cols - len(row)))
         elif c == "@":
             self._erased.clear()
             self.charge(self.cols)
             row = self.cells[self.y]
+            self._repair_edges(self.y, self.x, self.x)
             row[self.x : self.x] = [Cell() for _ in range(n)]
             del row[self.cols :]
+            if row[-1].width == 2:
+                row[-1] = Cell()
         elif c == "s":
             self.saved = (self.x, self.y)
         elif c == "u":
@@ -363,6 +374,9 @@ class Screen:
                     self.alt_active = False
                     if v == 1049:
                         self.x, self.y = self.saved
+            elif v == 7:
+                self.autowrap = on
+                self.pending_wrap = False
             elif v == 25:
                 self.cursor_visible = on
             elif v == 2026:
@@ -450,8 +464,19 @@ class Screen:
         start, end = (
             (self.x, self.cols) if mode == 0 else (0, self.x + 1) if mode == 1 else (0, self.cols)
         )
+        self._repair_edges(self.y, start, end)
         for x in range(start, end):
             self._write_cell(x, self.y, " ", 1, erase=True)
+
+    def _repair_edges(self, y, start, end):
+        """Do not leave orphan halves when a span cuts a wide glyph.
+        Structural repairs outside the explicit span are not extra writes.
+        """
+        row = self.cells[y]
+        if start and row[start].width == 0:
+            row[start - 1] = Cell()
+        if end < self.cols and row[end].width == 0:
+            row[end] = Cell()
 
     def _print(self, glyph: str) -> None:
         width = 2 if unicodedata.east_asian_width(glyph) in ("W", "F") else 1
@@ -467,37 +492,38 @@ class Screen:
         width = min(width, self.cols)
         if (self.g0_graphics or self.shift_graphics) and glyph in DEC_GRAPHICS:
             glyph = DEC_GRAPHICS[glyph]
+        if not self.autowrap:
+            width = min(width, self.cols - self.x)
         if self.pending_wrap or self.x + width > self.cols:
             self.x = 0
             self._linefeed()
+        self._repair_edges(self.y, self.x, self.x + width)
         self._write_cell(self.x, self.y, glyph, width)
         if width == 2 and self.x + 1 < self.cols:
             self._write_cell(self.x + 1, self.y, "", 0)
         self.x += width
         if self.x >= self.cols:
             self.x = self.cols - 1
-            self.pending_wrap = True
+            self.pending_wrap = self.autowrap
 
     def _write_cell(
         self, x: int, y: int, glyph: str, width: int, erase: bool = False, full: bool = False
     ) -> None:
-        """A blink is content removed by an erase sequence (EL, partial ED) and
-        painted back identically within BLINK_NS; a full clear is counted on
-        its own, so the one repaint a resize needs is not a blink."""
+        """Track candidate restorations by glyph, separate from exact style equality."""
         if not (0 <= x < self.cols and 0 <= y < self.rows):
             return
         self._moved_without_write = False
         cell = self.cells[y][x]
-        new = Cell()
-        new.copy_from(self.attr)
-        new.glyph, new.width = glyph, width
         if erase:
-            new.bold = new.dim = new.reverse = new.underline = False
-            new.fg = None
+            if self.blank.bg != self.attr.bg:
+                self.blank = Cell(bg=self.attr.bg)
+            new = self.blank
+        else:
+            new = self.attr.painted(glyph, width)
         self.charge(1)
         self.metrics["writes"] += 1
         key = (x, y)
-        if cell.same(new) and cell.width == width:
+        if cell == new:
             self.heat[y * self.cols + x] += 1
             self.metrics["unchanged"] += 1
         elif erase and not full and cell.glyph not in (" ", ""):
@@ -506,7 +532,7 @@ class Screen:
             before, when = self._erased.pop(key)
             if before == glyph and self.now_ns - when <= self.rapid_ns:
                 self.metrics["rapid"] += 1
-        cell.copy_from(new)
+        self.cells[y][x] = new
 
     def _sgr(self, values: list[int]) -> None:
         i = 0
@@ -518,6 +544,12 @@ class Screen:
                 self.attr.bold = True
             elif v == 2:
                 self.attr.dim = True
+            elif v in (3, 23):
+                self.attr.italic = v == 3
+            elif v in (8, 28):
+                self.attr.hidden = v == 8
+            elif v in (9, 29):
+                self.attr.strike = v == 9
             elif v == 4:
                 self.attr.underline = True
             elif v == 7:

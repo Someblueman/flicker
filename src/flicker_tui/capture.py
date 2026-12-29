@@ -3,12 +3,14 @@
 import errno
 import fcntl
 import os
+import select
 import selectors
 import signal
 import struct
 import subprocess
 import termios
 import time
+from contextlib import contextmanager
 
 from .limits import MAX_READ, Invalid, require
 from .trace import Session, header
@@ -52,6 +54,50 @@ def launch(slave, command, dimensions):
         raise Invalid("launch failed") from None
 
 
+@contextmanager
+def defer_interrupts():
+    """Do not lose a child handle to a signal during fork, or abort group cleanup."""
+    interrupted = False
+
+    def defer(*_):
+        nonlocal interrupted
+        interrupted = True
+
+    old = {sig: signal.signal(sig, defer) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        yield
+    finally:
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
+    if interrupted:
+        raise KeyboardInterrupt
+
+
+def exited(child, seconds):
+    """Observe exit without releasing the process-group ID."""
+    if hasattr(os, "waitid") and hasattr(os, "WNOWAIT"):
+        deadline = time.monotonic() + seconds
+        while True:
+            if os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT):
+                return True
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            time.sleep(min(left, 0.005))
+    # macOS Python builds without waitid.
+    with select.kqueue() as queue:
+        event = select.kevent(
+            child.pid,
+            filter=select.KQ_FILTER_PROC,
+            flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+            fflags=select.KQ_NOTE_EXIT,
+        )
+        try:
+            return bool(queue.control([event], 1, seconds))
+        except ProcessLookupError:
+            return True
+
+
 def stop(child):
     # Keep the leader unreaped until the last group signal so its ID cannot be reused.
     if child.returncode is None:
@@ -86,7 +132,7 @@ class Driver:
                 mask |= selectors.EVENT_WRITE
             selector.register(self.fd, mask)
             ready = selector.select(timeout)
-        if not ready:
+        if not ready or self.now() >= until:
             return 0
         mask = ready[0][1]
         if mask & selectors.EVENT_READ:
@@ -102,7 +148,7 @@ class Driver:
                 self.eof = True
                 return 0
             self.session.event("output", self.now(), block)
-        if data and mask & selectors.EVENT_WRITE:
+        if data and self.now() < until and mask & selectors.EVENT_WRITE:
             try:
                 no_echo(self.fd)
                 written = os.write(self.fd, data)
@@ -152,13 +198,25 @@ class Driver:
             self.session.event(action, self.now(), value)
 
     def run(self, steps):
-        for step in steps or ():
-            self.step(*next(iter(step.items())))
+        for index, step in enumerate(steps or (), 1):
+            try:
+                self.step(*next(iter(step.items())))
+            except Invalid as exc:
+                raise Invalid(f"step {index} in {self.session.analysis.name}: {exc}") from None
+        if self.sent_at is not None and self.session.analysis.name != "shutdown":
+            require_paint = self.sent_at
+        else:
+            require_paint = None
         while not self.eof and self.now() < self.timeout:
             self.pump(self.timeout)
         if not self.eof:
             require(steps is None, "timeout waiting for exit")
             return "duration"
+        if require_paint is not None:
+            require(
+                self.session.analysis.screen.metrics["writes"] > require_paint,
+                "no observed paint after last input",
+            )
         return "exit"
 
 
@@ -169,21 +227,18 @@ def capture(command, dimensions, timeout_ns, steps=None, budgets=None, required=
     reason = "failure"
     status = error = None
     try:
-        try:
-            child = launch(slave, command, dimensions)
-        finally:
-            os.close(slave)
+        with defer_interrupts():
+            try:
+                child = launch(slave, command, dimensions)
+            finally:
+                os.close(slave)
         driver = Driver(master, session, timeout_ns)
         reason = driver.run(steps)
         if reason == "exit":
             remaining = max(0, (timeout_ns - driver.now()) / 1e9)
-            try:
-                status = child.wait(timeout=remaining)
-            except subprocess.TimeoutExpired:
-                if steps is not None:
-                    raise Invalid("timeout waiting for exit") from None
+            if not exited(child, remaining):
+                require(steps is None, "timeout waiting for exit")
                 reason = "duration"
-            require(status in (None, 0), "unexpected child failure")
     except Invalid as exc:
         error = str(exc)
     except KeyboardInterrupt:
@@ -192,11 +247,18 @@ def capture(command, dimensions, timeout_ns, steps=None, budgets=None, required=
         error = "PTY operation failed"
     finally:
         ns = driver.now() if driver else 0
-        try:
-            if child is not None:
-                status = stop(child)
-        finally:
-            os.close(master)
+        with defer_interrupts():
+            try:
+                if child is not None:
+                    status = stop(child)
+            finally:
+                os.close(master)
+    if (
+        not error
+        and status != 0
+        and (reason == "exit" or status not in (-signal.SIGTERM, -signal.SIGKILL))
+    ):
+        error = "unexpected child failure"
     try:
         return session, session.finish(ns, reason, status, error)
     except Invalid as exc:
