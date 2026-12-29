@@ -10,3 +10,4 @@ dist/
 *.index
 /*.json
 /*.html
+/reports/

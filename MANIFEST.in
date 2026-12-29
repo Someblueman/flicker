@@ -1,0 +1,4 @@
+include ORIGIN.md CHANGELOG.md CONTRIBUTING.md
+recursive-include docs *.md
+recursive-include examples *.py *.json
+recursive-include tests *.py
