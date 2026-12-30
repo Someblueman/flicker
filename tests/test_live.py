@@ -309,3 +309,51 @@ time.sleep(4)
             r = json.loads(self.cli(2, "profile", "--json", "-", "--", PY, "-c", code).stdout)
             self.assertEqual(r["termination"]["status"], status)
             self.assertIsNotNone(r["error"])
+
+    def stream(self, data, cols=80, encoding="utf-8", *options):
+        self.scenario.write_text(json.dumps({
+            "version": 1, "size": [cols, 2], "timeout_ms": 5000,
+            "steps": [{"wait_for": "X"}],
+            "budgets": {"startup": {"max_writes": 10, "max_unchanged_per_screen": 0}},
+        }))
+        report = self.tmp / "report.json"
+        p = subprocess.run(
+            [*CLI, "test", "--scenario", self.scenario, "--json", report, *options,
+             "--", PY, "-c", f"import os; os.write(1, {data!r})"],
+            env=dict(os.environ, PYTHONIOENCODING=encoding), capture_output=True, timeout=10,
+        )
+        return p, json.loads(report.read_bytes())
+
+    def check_stream(self, data, cols, encoding, expected):
+        p, report = self.stream(data, cols, encoding)
+        phase = report["phases"]["startup"]
+        self.assertEqual((phase["writes"], phase["unchanged"], p.returncode), expected)
+        self.assertEqual(report["exit_code"], p.returncode)
+        self.assertEqual(report["termination"]["status"], 0)
+        self.assertNotIn(b"Traceback", p.stdout + p.stderr)
+        self.assertEqual(phase["bytes"], len(data))
+        if p.returncode:
+            metric = "writes" if expected[0] > 10 else "unchanged_per_screen"
+            self.assertEqual([f["metric"] for f in report["failures"]], [metric])
+            self.assertIn(metric.encode(), p.stdout)
+
+    def test_single(self):
+        self.check_stream(b"X", 80, "utf-8", (1, 0, 0))
+
+    def test_literal_row(self):
+        self.check_stream(b"X" * 80, 80, "utf-8", (80, 0, 1))
+
+    def test_home(self):
+        self.check_stream(b"XBCD\x1b[HX", 4, "utf-8", (5, 1, 1))
+
+    def test_rep(self):
+        self.check_stream(b"X\x1b[79b", 80, "utf-8", (80, 0, 1))
+
+    def test_csi_restore(self):
+        self.check_stream(b"\x1b[sXBCD\x1b[uX", 4, "utf-8", (5, 1, 1))
+
+    def test_dec_restore(self):
+        self.check_stream(b"\x1b[31m\x1b7X\x1b[32m\x1b8X", 80, "utf-8", (2, 1, 1))
+
+    def test_ascii(self):
+        self.check_stream(b"X", 80, "ascii", (1, 0, 0))
