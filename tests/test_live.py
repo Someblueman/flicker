@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from flicker_tui import capture, trace
+from flicker_tui.limits import Invalid
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples" / "counter.py"
@@ -237,6 +238,24 @@ time.sleep(60)
             _, r = capture.capture([PY, "-c", "print('x'*99)"], [80, 24], 2_000_000_000)
         self.assertEqual(r["exit_code"], 2)
         self.assertIn("byte limit", r["error"])
+
+    def test_permission_error_after_exit_preserves_status(self):
+        # macOS can deny either group signal after all members have exited.
+        for signals in ([PermissionError()], [None, PermissionError()]):
+            with subprocess.Popen([PY, "-c", "raise SystemExit(7)"], start_new_session=True) as p:
+                self.assertTrue(capture.exited(p, 3))
+                with patch("flicker_tui.capture.os.killpg", side_effect=signals):
+                    self.assertEqual(capture.stop(p), 7)
+                self.assertEqual(p.returncode, 7)
+
+    def test_permission_error_with_live_leader_is_fatal(self):
+        with subprocess.Popen(
+            [PY, "-c", "import time; time.sleep(10)"], start_new_session=True
+        ) as p:
+            with patch("flicker_tui.capture.os.killpg", side_effect=PermissionError()):
+                with self.assertRaisesRegex(Invalid, "cannot signal"):
+                    capture.stop(p)
+            self.assertEqual(p.returncode, -signal.SIGKILL)
 
     def test_group_member_after_normal_exit(self):
         # A helper can close its PTY handles and outlive the leader. Its TERM

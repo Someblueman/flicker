@@ -107,6 +107,16 @@ def stop(child):
             os.killpg(child.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            # Darwin can return EPERM for a group containing only zombies.
+            # Confirm the leader exited. Never signal its group after reaping.
+            try:
+                return child.wait(timeout=0.08)
+            except subprocess.TimeoutExpired:
+                # A live leader means we could not guarantee group cleanup.
+                child.kill()
+                child.wait(timeout=2)
+                raise Invalid("cannot signal child process group") from None
     return child.wait(timeout=2)
 
 
