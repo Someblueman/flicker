@@ -137,7 +137,9 @@ def main(argv=None):
         else None
     )
     web = None
-    old = signal.signal(signal.SIGTERM, interrupt)
+    # Background shells may leave SIGINT ignored across exec. Handle explicit
+    # interrupts just like termination requests so the owned PTY is cleaned up.
+    old = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
         a = parser().parse_args(args)
         paths = [
@@ -157,7 +159,8 @@ def main(argv=None):
     except KeyboardInterrupt:
         report = failure("interrupted")
     finally:
-        signal.signal(signal.SIGTERM, old)
+        for sig, handler in old.items():
+            signal.signal(sig, handler)
     try:
         if web:
             Path(web).write_text(html(report), encoding="utf8")

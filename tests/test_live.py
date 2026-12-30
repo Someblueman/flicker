@@ -185,18 +185,44 @@ time.sleep(60)
             self.assert_gone()
 
     def test_interruption(self):
+        self.check_interruption(signal.SIGTERM)
+
+    def test_background_interruption(self):
+        self.check_interruption(signal.SIGINT, ignore_at_launch=True)
+
+    def check_interruption(self, sig, ignore_at_launch=False):
         code = "import time,os,sys;open(sys.argv[1],'w').write(str(os.getpid()));time.sleep(60)"
-        with subprocess.Popen(
-            [*CLI, "profile", "--duration", "30", "--json", "-", "--", PY, "-c", code, self.pid],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        ) as p:
+        command = [
+            *CLI,
+            "profile",
+            "--duration",
+            "10",
+            "--json",
+            "-",
+            "--",
+            PY,
+            "-c",
+            code,
+            self.pid,
+        ]
+        # Model an asynchronous shell job, independent of the test runner's
+        # own signal disposition. Restore the parent's handler immediately.
+        if ignore_at_launch:
+            old = signal.signal(sig, signal.SIG_IGN)
+        try:
+            process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        finally:
+            if ignore_at_launch:
+                signal.signal(sig, old)
+        with process as p:
             for _ in range(300):
                 if self.pid.exists() and self.pid.stat().st_size:
                     break
                 time.sleep(0.01)
-            p.send_signal(signal.SIGINT)
+            self.assertTrue(self.pid.exists(), "child did not start")
+            p.send_signal(sig)
             out, err = p.communicate(timeout=4)
+            self.assertEqual(p.returncode, 2, err)
             self.assertEqual(json.loads(out)["error"], "interrupted", err)
             self.assert_gone()
 
