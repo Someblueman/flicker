@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "size": [80, 24],
+  "timeout_ms": 5000,
+  "steps": [
+    {"wait_for": "Jobs: 7"},
+    {"phase": "update"},
+    {"send": "n\n"},
+    {"wait_for": "Jobs: 8"},
+    {"observe_ms": 150},
+    {"phase": "shutdown"},
+    {"send": "q\n"}
+  ],
+  "budgets": {
+    "update": {"max_full_clears": 0}
+  }
+}

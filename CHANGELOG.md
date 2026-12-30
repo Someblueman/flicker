@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — release candidate
+## 0.1.0 — 2026-12-30
 
 * Extracted Hydra's Python terminal model and timestamped refresh analysis.
 * Added PTY profiles, versioned scenarios, configurable budgets, private
@@ -10,3 +10,9 @@
   background profiles when the launching shell ignores SIGINT.
 * Added deterministic counter comparison, numeric JSON, offline HTML heatmaps
   and runnable examples for a counter, nano and watch.
+* Counted printable ASCII REP writes, corrected wrap on CSI restore and
+  preserved DEC rendition across cursor saves and mode 1049.
+* Added `--strict` for tests and replays. Material model warnings take
+  precedence over budget failures. The v1 recording format is unchanged.
+* Kept human diagnostics usable on restricted consoles and added a delayed
+  counter example for explicit observation windows.

@@ -1,4 +1,4 @@
 include ORIGIN.md CHANGELOG.md CONTRIBUTING.md
 recursive-include docs *.md
-include examples/counter.py examples/counter.json examples/nano.json examples/watch.json
+include examples/counter.py examples/counter.json examples/observe.json examples/nano.json examples/watch.json
 recursive-include tests *.py

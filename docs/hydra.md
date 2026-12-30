@@ -1,7 +1,7 @@
 # Hydra migration note
 
 Keep the native observer, existing U6 and local application checks running.
-There is no dependency change to Hydra in this release candidate.
+There is no dependency change to Hydra in this release.
 
 ## Compare a single controlled run
 

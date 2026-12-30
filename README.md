@@ -48,20 +48,18 @@ Clear screen            1927       1915       1                 0
 
 ## Try it locally
 
-Install the [0.1.0 release candidate](https://github.com/Someblueman/flicker/blob/main/CHANGELOG.md)
-from this repository with **Python 3.11+** on Linux or macOS. Flicker uses
+Install [Flicker v0.1.0](https://github.com/Someblueman/flicker/releases/tag/v0.1.0)
+with **Python 3.11+** on Linux or macOS. Flicker uses
 only the standard library at runtime. The demo comes with it.
 
 ```sh
-git clone https://github.com/Someblueman/flicker.git
-cd flicker
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install .
+python -m pip install https://github.com/Someblueman/flicker/releases/download/v0.1.0/flicker_tui-0.1.0-py3-none-any.whl
 flicker demo --html demo.html
 ```
 
-You can also run `python -m flicker_tui`. The proposed distribution name is
+You can also run `python -m flicker_tui`. The distribution name is
 `flicker-tui`. The PyPI project `flicker` is unrelated.
 
 Open `demo.html` in a browser. The report works offline. Expand the refresh
@@ -86,10 +84,12 @@ emulator latency.
 ## Catch the regression
 
 The [counter](https://github.com/Someblueman/flicker/blob/main/examples/counter.py)
-has two renderers. Run the same [scenario](https://github.com/Someblueman/flicker/blob/main/examples/counter.json)
-against both.
+includes an efficient renderer and a wasteful one. Run the same [scenario](https://github.com/Someblueman/flicker/blob/main/examples/counter.json)
+against both. Get the examples from the release tag.
 
 ```sh
+git clone --depth 1 --branch v0.1.0 https://github.com/Someblueman/flicker.git
+cd flicker
 flicker test --scenario examples/counter.json --json good.json \
   -- python3 examples/counter.py efficient
 
@@ -117,6 +117,38 @@ The scenario waits for `Jobs: 7`, starts the `update` phase, sends `n` and
 Enter, then waits for `Jobs: 8` on the current screen. The check works even
 when the app only sends the new digit. Quitting happens in a separate
 `shutdown` phase.
+
+### Catch a delayed redraw
+
+`wait_for` sees a match on the current screen. The child may still repaint.
+The counter’s `delayed` mode changes the digit, then clears and redraws the
+screen about 60 ms later before it reads the quit command. If you move to
+shutdown immediately, that clear can land outside the update budget.
+
+[observe.json](https://github.com/Someblueman/flicker/blob/v0.1.0/examples/observe.json)
+uses the following counter steps and limits `update.max_full_clears` to zero.
+
+```json
+[
+  {"wait_for":"Jobs: 7"},
+  {"phase":"update"},
+  {"send":"n\n"},
+  {"wait_for":"Jobs: 8"},
+  {"observe_ms":150},
+  {"phase":"shutdown"},
+  {"send":"q\n"}
+]
+```
+
+```sh
+flicker test --scenario examples/counter.json -- python3 examples/counter.py delayed
+flicker test --scenario examples/observe.json -- python3 examples/counter.py delayed
+```
+
+The first can pass with one clear in shutdown. The second should exit 1
+with a clear in update. The 150 ms window is illustrative. Choose a window
+that covers your application’s expected redraw and scheduling delays.
+Flicker drains output during observation and adds no implicit delay.
 
 ## Your own app
 
@@ -206,7 +238,7 @@ before sharing. There’s no telemetry.
 ## GitHub Actions
 
 Commit a synthetic scenario as `ci/counter.json` in your app. This check
-installs a pinned Flicker revision and runs `python app.py`. Replace that
+installs the v0.1.0 wheel and runs `python app.py`. Replace that
 last command with your own.
 
 ```yaml
@@ -222,17 +254,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/checkout@v6
-        with:
-          repository: Someblueman/flicker
-          ref: c685ea01cb57a289edc36c06d06038bc1d1ffaae
-          path: tools/flicker
-          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
-      - run: python -m pip install ./tools/flicker
-      - run: flicker test --scenario ci/counter.json --json result.json -- python app.py
+      - run: python -m pip install https://github.com/Someblueman/flicker/releases/download/v0.1.0/flicker_tui-0.1.0-py3-none-any.whl
+      - run: flicker test --strict --scenario ci/counter.json --json result.json -- python app.py
 ```
 
 | Exit | Meaning |
@@ -240,6 +266,13 @@ jobs:
 | **0** | Complete measurement, all declared limits met |
 | **1** | Budget exceeded, with the first offending refresh for every breach |
 | **2** | Invalid input, incomplete evidence, child failure, timeout or failed scenario |
+
+By default, warnings about unsupported complete controls are advisory.
+Use `flicker test --strict` or `flicker replay --strict run.jsonl` to require
+evidence free of warnings that could affect measured cells. An unknown
+cursor control gives exit 2 even if a budget also failed. A title change
+alone stays advisory. An ordinary recording can be checked again under
+strict mode. Exit 2 produces no completed recording.
 
 ## What counts as a repaint?
 
@@ -264,6 +297,11 @@ Equality passes. Use different budgets for startup, interaction and resize.
 - **Rapid restores** count non-space glyphs restored in place within 100 ms
   of a partial erase, even across refreshes. Set `--gap-ms` and `--rapid-ms`
   independently. Explicit full clears have their own count.
+
+Flicker counts REP repeats of printable ASCII through the same paint path
+as literal text. Other REP glyphs raise a model warning. CSI cursor restore
+cancels pending wrap. DEC restore also restores tracked colours and styles.
+Human summaries escape characters that the console cannot encode.
 
 The model approximates Unicode widths and styles. It doesn’t provide device
 replies, full grapheme shaping, exact colours or synchronized presentation.
