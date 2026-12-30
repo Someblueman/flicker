@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: Someblueman/flicker
-          ref: 3ac281960fe652a8ef9e3943db55198d0f7ff39b
+          ref: c685ea01cb57a289edc36c06d06038bc1d1ffaae
           path: tools/flicker
           persist-credentials: false
       - uses: actions/setup-python@v6
