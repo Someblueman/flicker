@@ -20,9 +20,12 @@ you what someone saw, display FPS, GPU work or emulator latency.
 
 ## Try it locally
 
-From this checkout on macOS or Linux with Python 3.11+:
+On macOS or Linux with Python 3.11+, start in a fresh directory. If you
+already have the checkout, start with the virtual environment step.
 
 ```sh
+git clone https://github.com/Someblueman/flicker.git
+cd flicker
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
@@ -38,7 +41,7 @@ not this tool.
 
 ## Catch the regression
 
-Use the same [interaction](examples/counter.json) for both renderers:
+Use the same [interaction](https://github.com/Someblueman/flicker/blob/main/examples/counter.json) for both renderers:
 
 ```sh
 flicker test --scenario examples/counter.json --json good.json \
@@ -117,10 +120,9 @@ launch failure, failed assertion, unexpected child failure or timeout.
 
 ### Downstream GitHub Actions
 
-Until publication, vendor a reviewed Flicker source snapshot in
-`tools/flicker` or replace that path with your locally supplied wheel.
-Commit a synthetic `ci/counter.json` and adjust the final argument vector to
-run your built app. This example assumes a self-contained Python app.
+Commit a synthetic `ci/counter.json` to your app and adjust the final
+argument vector. This example checks out a pinned Flicker revision and
+installs it locally. It assumes a self-contained Python app.
 
 ```yaml
 name: Repaint budget
@@ -132,8 +134,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: Someblueman/flicker
+          ref: 3ac281960fe652a8ef9e3943db55198d0f7ff39b
+          path: tools/flicker
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - run: python -m pip install ./tools/flicker
@@ -160,8 +170,8 @@ jobs:
   basic SGR and approximate Unicode widths. It does not implement full
   grapheme shaping, palette fidelity, graphics, scrollback reflow, terminal
   replies or synchronized presentation. Check model warnings. See the
-  [formats and limits](docs/formats.md) for exact semantics.
+  [formats and limits](https://github.com/Someblueman/flicker/blob/main/docs/formats.md) for exact semantics.
 
-[Optional nano and watch runs](docs/unix.md) · [Hydra migration and import](docs/hydra.md)
-· [Origin](ORIGIN.md) · [Contributing](CONTRIBUTING.md) · [Release checklist](docs/release.md)
-· [Changes](CHANGELOG.md) · [MIT](LICENSE)
+[Optional nano and watch runs](https://github.com/Someblueman/flicker/blob/main/docs/unix.md) · [Hydra migration and import](https://github.com/Someblueman/flicker/blob/main/docs/hydra.md)
+· [Origin](https://github.com/Someblueman/flicker/blob/main/ORIGIN.md) · [Contributing](https://github.com/Someblueman/flicker/blob/main/CONTRIBUTING.md) · [Release checklist](https://github.com/Someblueman/flicker/blob/main/docs/release.md)
+· [Changes](https://github.com/Someblueman/flicker/blob/main/CHANGELOG.md) · [MIT](https://github.com/Someblueman/flicker/blob/main/LICENSE)

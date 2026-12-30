@@ -16,6 +16,11 @@ classifiers = [
   "Programming Language :: Python :: 3 :: Only",
 ]
 
+[project.urls]
+Repository = "https://github.com/Someblueman/flicker"
+Documentation = "https://github.com/Someblueman/flicker#readme"
+Changelog = "https://github.com/Someblueman/flicker/blob/main/CHANGELOG.md"
+
 [project.scripts]
 flicker = "flicker_tui.cli:main"
 

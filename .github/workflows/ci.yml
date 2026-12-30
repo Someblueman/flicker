@@ -19,8 +19,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: PYTHONPATH=src python -m unittest -v
@@ -29,8 +31,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.x'
       - run: python -m pip install build twine
@@ -42,6 +46,8 @@ jobs:
           source "$RUNNER_TEMP/clean/bin/activate"
           python -m pip install --no-index --no-deps dist/*.whl
           cd "$RUNNER_TEMP"
+          python -m pip check
+          python -c 'from importlib.metadata import version; from flicker_tui import __version__; assert version("flicker-tui") == __version__'
           flicker --version
           python -m flicker_tui demo --html demo.html
           flicker test --scenario "$GITHUB_WORKSPACE/examples/counter.json" -- python "$GITHUB_WORKSPACE/examples/counter.py" efficient

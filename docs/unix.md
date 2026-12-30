@@ -31,6 +31,6 @@ assuming exact timing or counts on other machines.
   this version before the deadline. The checked-in Ctrl-C path exited 0.
 
 Both completed locally with status 0. These checks are optional and excluded
-from CI. The local environment has no macOS kernel or runner. The project
-workflow targets macOS for the standard test suite. System command availability,
-locale, ncurses and terminal settings can affect these examples.
+from CI. The local environment is Linux. GitHub Actions runs the standard
+test suite on macOS as well as Linux. System command availability, locale,
+ncurses and terminal settings can affect these examples.
