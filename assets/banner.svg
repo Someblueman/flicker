@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 1200 336" width="1200" height="336" role="img" aria-labelledby="title desc">
+  <title id="title">Flicker</title>
+  <desc id="desc">See what your terminal repaints. A little firefly with a terminal for a face lights up the night.</desc>
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .fly { animation: hover 4s ease-in-out infinite; }
+      .light { animation: pulse 4s ease-in-out infinite; }
+      .wings { transform-origin: 21px 19px; animation: wings .7s ease-in-out infinite alternate; }
+      .spark { animation: pulse 3s ease-in-out infinite reverse; }
+      .cursor { animation: pulse 2s ease-in-out infinite; }
+    }
+    @keyframes hover { 50% { transform: translateY(-6px) } }
+    @keyframes wings { to { transform: scaleY(.84) } }
+    @keyframes pulse { 50% { opacity: .42 } }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#091726"/><stop offset=".6" stop-color="#0b2632"/><stop offset="1" stop-color="#12504e"/>
+    </linearGradient>
+    <linearGradient id="type" x2="0" y2="1">
+      <stop stop-color="#eefff2"/><stop offset=".24" stop-color="#eefff2"/>
+      <stop offset=".24" stop-color="#b5ffdd"/><stop offset=".5" stop-color="#b5ffdd"/>
+      <stop offset=".5" stop-color="#72ebbd"/><stop offset=".75" stop-color="#72ebbd"/>
+      <stop offset=".75" stop-color="#43d4a4"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fff899" stop-opacity=".88"/><stop offset=".38" stop-color="#ffce36" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#ffd64a" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="cells" width="8" height="8" patternUnits="userSpaceOnUse">
+      <path d="M8 0H0V8" stroke="#93e8dd" stroke-opacity=".07" fill="none"/>
+    </pattern>
+    <clipPath id="frame"><rect width="1200" height="336" rx="16"/></clipPath>
+    <path id="star" d="M-3-12H3V-3H12V3H3V12H-3V3H-12V-3H-3Z"/>
+    <path id="fir" d="M-4 0H4V12H10V22H16V30H9V36H16V44H22V52H15V59H23V67H30V78H6V94H-6V78H-30V67H-23V59H-15V52H-22V44H-16V36H-9V30H-16V22H-10V12H-4Z"/>
+    <!-- The letter shapes share a twelve-row terminal grid. -->
+    <path id="letters" fill-rule="evenodd" d="
+      M0 0H9V3H3V5H8V8H3V12H0Z
+      M11 0H14V9H16V12H12V11H11Z
+      M18 4H21V12H18Z
+      M24 3H30V4H31V6H26V9H31V11H30V12H24V11H23V4H24Z
+      M33 0H36V6H37V5H38V4H39V3H42V5H41V6H40V7H39V8H40V9H41V10H42V12H39V11H38V10H37V9H36V12H33Z
+      M45 3H51V4H52V9H47V10H52V12H45V11H44V4H45Z M47 5V7H49V5Z
+      M54 3H57V4H58V3H61V6H58V7H57V12H54Z"/>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="336" fill="url(#sky)"/>
+    <rect width="1200" height="336" fill="url(#cells)"/>
+    <!-- Two ridges and a few pines beneath the night sky. -->
+    <path fill="#0b353e" d="M0 208H32V224H72V240H104V256H144V272H184V280H232V296H320V304H408V288H464V272H504V280H536V288H576V304H656V312H792V296H848V304H944V288H992V272H1056V264H1112V248H1144V232H1200V336H0Z"/>
+    <g fill="#0b353e">
+      <use xlink:href="#fir" x="90" y="192"/><use xlink:href="#fir" x="365" y="260"/>
+      <use xlink:href="#fir" x="446" y="234"/><use xlink:href="#fir" x="1120" y="180"/>
+    </g>
+    <g fill="#081e2a">
+      <path d="M0 264H56V272H112V280H136V296H208V304H280V320H400V312H456V304H536V312H624V320H704V328H832V320H912V304H984V288H1064V280H1104V264H1200V336H0Z"/>
+      <use xlink:href="#fir" transform="translate(24 144) scale(1.7)"/>
+      <use xlink:href="#fir" x="65" y="232"/><use xlink:href="#fir" x="139" y="255"/>
+      <use xlink:href="#fir" x="1064" y="244"/><use xlink:href="#fir" x="1154" y="208"/>
+      <use xlink:href="#fir" transform="translate(1192 114) scale(1.9)"/>
+    </g>
+    <path fill="#94e4de" opacity=".6" d="M18 62h5v5h-5zM126 40h4v4h-4zM53 134h5v5h-5zM322 23h4v4h-4zM426 98h6v6h-6zM451 38h5v5h-5zM602 24h5v5h-5zM752 76h4v4h-4zM892 44h5v5h-5zM1002 86h4v4h-4zM1172 48h6v6h-6zM632 278h5v5h-5zM952 284h5v5h-5z"/>
+    <g fill="#ffe69b" class="spark">
+      <use xlink:href="#star" x="80" y="82"/><use xlink:href="#star" transform="translate(1130 98) scale(.7)"/>
+      <use xlink:href="#star" transform="translate(456 176) scale(.65)"/>
+      <use xlink:href="#star" transform="translate(974 30) scale(.55)"/>
+      <use xlink:href="#star" transform="translate(324 288) scale(.5)"/>
+    </g>
+    <g class="fly">
+      <circle class="light" cx="194" cy="223" r="184" fill="url(#glow)"/>
+      <g transform="translate(96 8) scale(8)">
+        <!-- Antennae, wings and a luminous abdomen. -->
+        <g class="wings">
+          <path fill="#071e2c" d="M16 5H17V3H23V4H25V7H26V18H24V21H18V14H16Z"/>
+          <path fill="#74c7ca" d="M17 5H18V4H23V5H24V7H25V17H23V19H19V13H17Z"/>
+          <path fill="#d5fff3" d="M17 5H18V4H23V5H24V7H23V6H19V11H17Z"/>
+          <path fill="#071e2c" d="M2 8H4V6H12V7H15V9H18V12H20V15H22V19H21V21H12V20H9V19H7V18H5V16H3V14H2Z"/>
+          <path fill="#76d9cf" d="M3 9H5V7H12V8H15V10H17V12H19V15H21V19H19V20H13V19H10V18H8V17H6V15H4V13H3Z"/>
+          <path fill="#c1f9e7" d="M4 9H5V8H12V9H14V10H16V12H18V15H14V14H10V13H7V12H4Z"/>
+          <path fill="#effff4" d="M4 9H5V8H11V9H6V12H4Z"/>
+          <path fill="#309b9c" d="M7 15H12V16H15V17H18V18H20V19H16V18H13V17H10V16H7Z"/>
+        </g>
+        <path fill="#09232c" d="M6 25H8V23H10V21H14V20H17V18H24V19H28V23H30V27H28V29H23V31H19V33H15V34H9V33H7V31H6Z"/>
+        <path fill="#187076" d="M15 21H18V20H23V23H26V28H21V30H17V27H16V24H15Z"/>
+        <path fill="#3cc3a5" d="M16 21H18V20H21V22H19V24H17V22H16Z"/>
+        <path fill="#061924" d="M17 21H19V23H20V26H22V29H24V31H22V32H20V28H18V24H17Z"/>
+        <path fill="#ffac32" d="M7 25H9V23H11V22H15V23H16V25H17V28H18V31H15V33H9V32H8V30H7Z"/>
+        <path fill="#ffe458" d="M7 25H9V23H11V22H14V23H15V25H16V30H14V31H9V30H7Z"/>
+        <path fill="#fff9ab" d="M8 25H10V24H13V25H14V28H13V30H9V29H8Z"/>
+        <path fill="#fff" d="M9 25H11V27H9Z"/>
+        <path fill="#52bbab" d="M26 15V11H25V9H24V8H26V10H28V15ZM34 14V10H36V8H38V7H40V10H37V12H36V15Z"/>
+        <path fill="#ffdc68" d="M22 6H25V9H22ZM38 5H41V8H38Z"/>
+        <path fill="#fffac1" d="M22 6H24V7H22ZM38 5H40V6H38Z"/>
+        <!-- A rounded, glass-fronted terminal face. -->
+        <path fill="#061923" d="M21 15H23V13H26V12H36V13H39V15H41V18H42V26H41V28H39V30H36V31H25V30H22V28H20V26H19V18H20V16H21Z"/>
+        <path fill="#198c87" d="M22 15H24V14H26V13H36V14H39V16H40V18H41V26H40V28H38V29H35V30H26V29H23V27H21V25H20V18H21V16H22Z"/>
+        <path fill="#59e7bb" d="M22 15H24V14H26V13H36V14H39V16H40V18H41V24H40V26H38V27H24V26H22V25H21V22H20V18H21V16H22Z"/>
+        <path fill="#bdffe0" d="M22 15H24V14H26V13H35V14H27V15H25V16H23V18H21V16H22Z"/>
+        <path fill="#0b2737" d="M24 18H26V17H38V18H40V25H39V26H37V27H26V26H24V25H23V19H24Z"/>
+        <path fill="#061a28" d="M24 18H26V17H38V18H40V21H39V19H37V18H27V19H25V21H23V19H24Z"/>
+        <path fill="#aaffd5" d="M27 20H29V23H27ZM35 20H37V23H35ZM30 23H31V24H33V23H34V24H33V25H31V24H30Z"/>
+        <path fill="#ff9071" d="M25 23H27V24H25ZM37 23H39V24H37Z"/>
+        <path fill="#061923" d="M25 29H27V32H26V33H23V31H25ZM34 30H36V32H38V34H35V33H34Z"/>
+      </g>
+      <g fill="#ffe87b">
+        <use xlink:href="#star" x="110" y="230"/>
+        <use xlink:href="#star" transform="translate(229 298) scale(.8)"/>
+        <path d="M104 163h7v7h-7zM145 268h8v8h-8zM63 207h6v6h-6z"/>
+      </g>
+    </g>
+    <g transform="translate(492 72) scale(10)">
+      <use xlink:href="#letters" x=".6" y=".9" fill="#061b26"/>
+      <use xlink:href="#letters" y=".6" fill="#14796e"/>
+      <use xlink:href="#letters" fill="url(#type)"/>
+      <path d="M18 0h3v3h-3z" fill="#ffce50"/>
+      <path d="M18 0h3v1h-3z" fill="#ffef9d"/>
+    </g>
+    <text x="492" y="252" fill="#e9fff5" font-family="monospace" font-size="30" font-weight="600"
+          textLength="574" lengthAdjust="spacingAndGlyphs">See what your terminal repaints</text>
+    <rect x="1078" y="226" width="18" height="31" class="cursor" fill="#ffda67"/>
+  </g>
+</svg>

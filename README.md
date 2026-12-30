@@ -1,11 +1,41 @@
-# Flicker
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Someblueman/flicker/main/assets/banner.svg" width="100%" alt="Flicker — See what your terminal repaints. A little firefly with a terminal for a face lights up the night.">
+</p>
 
-Change `Jobs: 7` to `Jobs: 8`. One renderer moves to column seven and writes a digit.
-Another clears 80 × 24 cells and draws the label again. A screenshot shows the
-same result. **Flicker counts the repaint work that got you there.**
+<p align="center">
+  <a href="https://github.com/Someblueman/flicker/actions/workflows/ci.yml"><img src="https://github.com/Someblueman/flicker/actions/workflows/ci.yml/badge.svg?branch=main" alt="Flicker tests and package build on main"></a>
+  <a href="https://github.com/Someblueman/flicker/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-007d69" alt="MIT license"></a>
+  <a href="https://github.com/Someblueman/flicker/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/Python-3.11%2B-007d69" alt="Python 3.11 or newer"></a>
+  <a href="https://github.com/Someblueman/flicker/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/runs%20on-Linux%20%7C%20macOS-007d69" alt="Tested on Linux and macOS"></a>
+</p>
+
+<p align="center">
+  <a href="#try-it-locally"><b>Quick&nbsp;start</b></a>&nbsp;·
+  <a href="#catch-the-regression"><b>Test&nbsp;a&nbsp;change</b></a>&nbsp;·
+  <a href="#your-own-app"><b>Your&nbsp;own&nbsp;app</b></a>&nbsp;·
+  <a href="#github-actions"><b>GitHub&nbsp;Actions</b></a>&nbsp;·
+  <a href="#contributing"><b>Contributing</b></a>
+</p>
+
+**Changing `Jobs: 7` to `Jobs: 8` can take one cell write or 1,927.** A screenshot
+looks the same either way. Flicker runs your terminal app, measures what it
+repaints and lets you set a budget in CI. You don’t have to change your app.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Someblueman/flicker/main/assets/counter-small.png">
+    <img src="https://raw.githubusercontent.com/Someblueman/flicker/main/assets/counter.png" width="100%" alt="Flicker demo report. Four identical Jobs: 8 screens took 1, 7, 87 and 1,927 writes. The full redraw made 1,915 unchanged writes.">
+  </picture>
+</p>
+
+The last renderer blanks all 80 × 24 cells and prints the seven characters
+again. The first moves straight to the digit. Both leave the cursor in the
+same place.
+
+<details>
+<summary>See the terminal output from <code>flicker demo</code></summary>
 
 ```text
-$ flicker demo
 Jobs: 7 → Jobs: 8   ·   80×24   ·   update only at +10 ms
 Renderer              writes  unchanged  clears  rapid candidates
 Change one digit           1          0       0                 0
@@ -14,14 +44,13 @@ Erase line                87         75       0                 5
 Clear screen            1927       1915       1                 0
 ```
 
-Flicker measures terminal bytes and their effect on a modelled screen. **A
-candidate is not proof of visible flicker.** These measurements cannot tell
-you what someone saw, display FPS, GPU work or emulator latency.
+</details>
 
 ## Try it locally
 
-On macOS or Linux with Python 3.11+, start in a fresh directory. If you
-already have the checkout, start with the virtual environment step.
+Install the [0.1.0 release candidate](https://github.com/Someblueman/flicker/blob/main/CHANGELOG.md)
+from this repository with **Python 3.11+** on Linux or macOS. Flicker uses
+only the standard library at runtime. The demo comes with it.
 
 ```sh
 git clone https://github.com/Someblueman/flicker.git
@@ -32,50 +61,124 @@ python -m pip install .
 flicker demo --html demo.html
 ```
 
-Open `demo.html` locally. Compare the four final screens, then expand the
-refresh table or inspect the heatmap. The demo is deterministic and travels
-with the wheel. `python -m flicker_tui` works wherever `flicker` does. The runtime
-uses only the standard library. Building uses setuptools. The provisional
-distribution name is `flicker-tui`. The unrelated PyPI project `flicker` is
-not this tool.
+You can also run `python -m flicker_tui`. The proposed distribution name is
+`flicker-tui`. The PyPI project `flicker` is unrelated.
+
+Open `demo.html` in a browser. The report works offline. Expand the refresh
+timeline to see when each burst of output arrived.
+
+**Why is one square orange?** Find the space between `Jobs:` and `8` in the
+top row. Clearing the screen writes a blank there. Printing the label writes
+another blank in the same spot. Neither write changes the cell.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Someblueman/flicker/main/assets/heatmap-small.png">
+    <img src="https://raw.githubusercontent.com/Someblueman/flicker/main/assets/heatmap.png" width="100%" alt="Unchanged writes during the full redraw at 10 ms. Two at the space in column six, one at each of 1,913 other blank cells and zero at the six nonblank characters.">
+  </picture>
+</p>
+
+Flicker measures terminal bytes and their effect on a model of the screen.
+A rapid erase and restore is a **candidate** for visible flicker. Flicker
+can’t tell you what a person saw, the display’s frame rate, GPU work or
+emulator latency.
 
 ## Catch the regression
 
-Use the same [interaction](https://github.com/Someblueman/flicker/blob/main/examples/counter.json) for both renderers:
+The [counter](https://github.com/Someblueman/flicker/blob/main/examples/counter.py)
+has two renderers. Run the same [scenario](https://github.com/Someblueman/flicker/blob/main/examples/counter.json)
+against both.
 
 ```sh
 flicker test --scenario examples/counter.json --json good.json \
   -- python3 examples/counter.py efficient
+
 flicker test --scenario examples/counter.json --json bad.json \
   -- python3 examples/counter.py wasteful
 ```
 
-The first exits 0. The second intentionally exits 1. A sample diagnostic
-(the relative time varies):
+The first passes (exit 0). The second deliberately fails **both** limits
+on the update (exit 1). Here’s one run, with times relative to launch.
 
 ```text
 FAIL  update full_clears: observed 1, allowed 0 (first over at +11.900 ms, refresh #2)
 FAIL  update writes: observed 1927, allowed 10 (first over at +11.900 ms, refresh #2)
 ```
 
-The example waits for the initial label, marks `update`, sends `n` and Enter,
-waits for the changed label on the **current grid**, then marks `shutdown` and
-quits with `q` and Enter. A stale assertion, timeout or missing required paint
-cannot produce a passing check.
+The scenario’s `budgets` object limits only the `update` phase.
 
-For your app, copy that JSON, replace the visible strings and keystrokes,
-and put the trusted executable and its arguments after `--`. No shell is
-inserted. A PTY with `TERM=xterm-256color` captures stdout and stderr together.
-Input echo starts disabled and is suppressed before writes. Use a disposable
-working directory, data and credentials. The child inherits your environment
-and privileges. Flicker is not a sandbox. ncurses, Ratatui, Bubble Tea, Textual
-and Kettle apps can be tried without instrumenting their code. Apps that query
-an emulator for capabilities or cursor positions may need configuration.
+```json
+{
+  "update": {"max_full_clears": 0, "max_writes": 10}
+}
+```
 
-### Profile and replay
+The scenario waits for `Jobs: 7`, starts the `update` phase, sends `n` and
+Enter, then waits for `Jobs: 8` on the current screen. The check works even
+when the app only sends the new digit. Quitting happens in a separate
+`shutdown` phase.
 
-For a first look without interactions or thresholds, sample for up to two
-seconds. Omit `--record` unless you need offline replay.
+## Your own app
+
+Start with a short profile. Replace `python3 examples/counter.py efficient`
+after `--` with your executable and its arguments.
+
+```sh
+flicker profile --size 80x24 --duration 2 --html profile.html \
+  -- python3 examples/counter.py efficient
+```
+
+Flicker gives the app a controlling pseudo-terminal with `TERM=xterm-256color`.
+The profile ends when the app exits or after two seconds, when Flicker stops
+the process group. A `test` requires a clean exit before its deadline.
+
+Try an app built with ncurses, Ratatui, Bubble Tea, Textual or
+[Kettle](https://github.com/Someblueman/kettle). To exercise a particular
+interaction, copy [counter.json](https://github.com/Someblueman/flicker/blob/main/examples/counter.json)
+and change the text, keys and limits. Add a `resize` step to change the grid
+or an `observe_ms` step to watch an idle interval. Silence is fine during
+observation. After input, wait for a distinct new label. A missing required
+update fails the test.
+
+<details>
+<summary><b>Real example</b> · Test Kettle’s counter with the <code>+</code> key</summary>
+
+In three runs of [Kettle’s counter](https://github.com/Someblueman/kettle/blob/e2fc3a5dc38739cedadd3458752b797678f09973/examples/counter.c),
+Flicker counted one full clear at startup and none when pressing `+`. Put the
+limit on `increment` so the initial draw stays outside the budget.
+
+Save this as `kettle.json`. The four spaces after `Count` are part of the
+displayed label.
+
+```json
+{
+  "version": 1,
+  "size": [80, 24],
+  "timeout_ms": 5000,
+  "steps": [
+    {"wait_for": "Count    0"},
+    {"phase": "increment"},
+    {"send": "+"},
+    {"wait_for": "Count    1"},
+    {"phase": "shutdown"},
+    {"send": "q"}
+  ],
+  "budgets": {"increment": {"max_full_clears": 0}}
+}
+```
+
+With a C99 compiler and GNU make, build the example in a sibling checkout.
+
+```sh
+git clone https://github.com/Someblueman/kettle.git ../kettle
+make -C ../kettle build/kettle-counter
+flicker test --scenario kettle.json -- ../kettle/build/kettle-counter
+```
+
+</details>
+
+<details>
+<summary><b>Record and replay</b> · Analyse a run again without launching the app</summary>
 
 ```sh
 flicker profile --size 80x24 --duration 2 --record run.jsonl \
@@ -83,46 +186,28 @@ flicker profile --size 80x24 --duration 2 --record run.jsonl \
 flicker replay run.jsonl --json replay.json --html replay.html
 ```
 
-Here the child waits for input, so only startup is painted. A profile labels
-the entire sample `startup`. Natural exit 0 ends it early. At the planned end
-Flicker stops the owned process group, with a short grace period before KILL.
-A test instead needs the child to exit successfully before its deadline.
-`test` also accepts `--record`. Replay uses the recorded timing, phases and
-budgets and never launches the child. Use `--json -` for JSON-only stdout.
+This counter waits for input, so a noninteractive profile captures the
+initial paint. Add `--record` to `flicker test` to capture an interaction and
+replay its budget verdict. Use `--json -` for JSON-only stdout.
 
-**Private by default.** Reports omit screen text, arguments, input, paths and
-raw bytes (the demo contains synthetic text). Phase names are public labels.
-Counts and patterns can still be sensitive. There is no telemetry. A recording
-contains lossless, unencrypted output, potentially including secrets. It
-requires a fresh local path, created with permissions at most 0600. Keep
-recordings and scenarios private, out of Git and CI uploads. Review any
-report before sharing.
+**Keep recordings private.** A trace contains unencrypted terminal output
+and may include secrets. Flicker requires a new path and creates the file
+with permissions at most `0600`. Keep traces and sensitive scenarios out
+of Git, issue reports and CI uploads.
 
-### Set budgets that match your interaction
+</details>
 
-Each step has one key. Use `phase`, `send`, `wait_for`, `resize` (e.g.
-`[140, 40]`) or `observe_ms` (e.g. `1200`). Give intentional redraws and exit
-their own phases. A phase containing only observation may be silent. A wait
-after input requires fresh paint. To test that a particular change occurred,
-wait for a distinct, expected label. Phases cannot be reused.
+**Run trusted commands only.** The child inherits your environment and
+privileges. Flicker passes arguments directly, disables input echo and
+captures stdout and stderr together. Default reports omit command arguments,
+raw bytes and screen text. Choose public phase names and review reports
+before sharing. There’s no telemetry.
 
-| Maximum per phase | Meaning |
-| --- | --- |
-| `max_full_clears` | Explicit ED 2 clears |
-| `max_writes` | Cell writes including erases |
-| `max_rapid` | Rapid erase/restore candidate cells |
-| `max_unchanged_per_screen` | Worst refresh's unchanged writes / grid area, e.g. 0.25 |
+## GitHub Actions
 
-Equality passes. All violations include the first refresh that crossed the
-limit. Exit **0** means complete and within any requested limits, **1** means
-a measured violation, **2** means invalid or incomplete evidence, including
-launch failure, failed assertion, unexpected child failure or timeout.
-
-### Downstream GitHub Actions
-
-Commit a synthetic `ci/counter.json` to your app and adjust the final
-argument vector. This example checks out a pinned Flicker revision and
-installs it locally. It assumes a self-contained Python app.
+Commit a synthetic scenario as `ci/counter.json` in your app. This check
+installs a pinned Flicker revision and runs `python app.py`. Replace that
+last command with your own.
 
 ```yaml
 name: Repaint budget
@@ -150,28 +235,62 @@ jobs:
       - run: flicker test --scenario ci/counter.json --json result.json -- python app.py
 ```
 
-## Read the measurements
+| Exit | Meaning |
+| --- | --- |
+| **0** | Complete measurement, all declared limits met |
+| **1** | Budget exceeded, with the first offending refresh for every breach |
+| **2** | Invalid input, incomplete evidence, child failure, timeout or failed scenario |
 
-* A refresh is an estimated burst of PTY reads. A gap **greater than** 5 ms
-  starts another. Phase boundaries, resizes and EOF close a burst. No reads
-  means no refresh. Buffering, scheduling and model processing can merge or
-  separate paints. A control-only burst can have zero writes.
-* Unchanged writes match glyph, width and modelled attributes. The unchanged
-  share divides by writes. The screen-relative ratio divides by that refresh's
-  columns × rows and can exceed 100% if cells are written repeatedly. The
-  report averages those individual ratios and shows the maximum. Missing
-  frames and undefined shares are null. The heatmap shows unchanged writes
-  for the refresh with the most total writes, earliest on ties.
-* A non-space glyph removed by a partial erase and restored in place within
-  **100 ms inclusive** is a rapid candidate, even across refreshes. Full
-  clears are counted separately. Set `--gap-ms` and `--rapid-ms` independently
-  at capture or import time.
-* The VT subset tracks two buffers, common cursor moves, erasure, scrolls,
-  basic SGR and approximate Unicode widths. It does not implement full
-  grapheme shaping, palette fidelity, graphics, scrollback reflow, terminal
-  replies or synchronized presentation. Check model warnings. See the
-  [formats and limits](https://github.com/Someblueman/flicker/blob/main/docs/formats.md) for exact semantics.
+## What counts as a repaint?
 
-[Optional nano and watch runs](https://github.com/Someblueman/flicker/blob/main/docs/unix.md) · [Hydra migration and import](https://github.com/Someblueman/flicker/blob/main/docs/hydra.md)
-· [Origin](https://github.com/Someblueman/flicker/blob/main/ORIGIN.md) · [Contributing](https://github.com/Someblueman/flicker/blob/main/CONTRIBUTING.md) · [Release checklist](https://github.com/Someblueman/flicker/blob/main/docs/release.md)
-· [Changes](https://github.com/Someblueman/flicker/blob/main/CHANGELOG.md) · [MIT](https://github.com/Someblueman/flicker/blob/main/LICENSE)
+| Budget | Maximum in a phase |
+| --- | --- |
+| `max_full_clears` | Explicit full-screen clears |
+| `max_writes` | All cell writes, including erases |
+| `max_rapid` | Cells erased by a partial erase and restored quickly |
+| `max_unchanged_per_screen` | Worst refresh’s unchanged writes divided by its grid area |
+
+Equality passes. Use different budgets for startup, interaction and resize.
+
+- **Refreshes** are estimates. A gap greater than 5 ms between PTY reads
+  starts another refresh. Phase changes, resizes and EOF close the current
+  one. Buffering and scheduling can merge or split bursts.
+- **Unchanged** means the glyph, width and modelled attributes match.
+  Divide by writes for the unchanged share, or by the current grid area
+  for work relative to one screen. The latter can exceed 100%. Flicker
+  reports the mean and peak across refreshes. An unavailable ratio is
+  `null` in JSON. The heatmap shows unchanged writes in the refresh that
+  made the most writes overall.
+- **Rapid restores** count non-space glyphs restored in place within 100 ms
+  of a partial erase, even across refreshes. Set `--gap-ms` and `--rapid-ms`
+  independently. Explicit full clears have their own count.
+
+The model approximates Unicode widths and styles. It doesn’t provide device
+replies, full grapheme shaping, exact colours or synchronized presentation.
+Check report warnings and the [model limits](https://github.com/Someblueman/flicker/blob/main/docs/formats.md#bounds-and-confidence).
+
+## Contributing
+
+Found a control that Flicker misreads? [Open an issue](https://github.com/Someblueman/flicker/issues)
+with the terminal size, a short synthetic byte sequence and the count you
+expected. The [reference cases](https://github.com/Someblueman/flicker/blob/main/tests/reference.py)
+show how small a useful example can be.
+
+Run the model and real PTY tests from the checkout with
+`PYTHONPATH=src python3 -m unittest -v`. See the [contribution guide](https://github.com/Someblueman/flicker/blob/main/CONTRIBUTING.md)
+and [what’s next](https://github.com/Someblueman/flicker/blob/main/docs/release.md#later)
+to get started.
+
+## More examples and guides
+
+- [GNU nano and watch](https://github.com/Someblueman/flicker/blob/main/docs/unix.md) — an intentional redraw and a genuinely silent interval.
+- [Scenarios, traces and JSON reports](https://github.com/Someblueman/flicker/blob/main/docs/formats.md) — the v1 formats, timing rules and bounds.
+- [Hydra migration](https://github.com/Someblueman/flicker/blob/main/docs/hydra.md) — import a full native observer recording and compare both analysers.
+- [Release checklist](https://github.com/Someblueman/flicker/blob/main/docs/release.md) — build and verify the wheel and source distribution.
+
+## License
+
+[MIT](https://github.com/Someblueman/flicker/blob/main/LICENSE). Flicker grew out
+of [Hydra’s terminal tests](https://github.com/Someblueman/hydra).
+[ORIGIN.md](https://github.com/Someblueman/flicker/blob/main/ORIGIN.md) records
+the original implementation and what changed.
