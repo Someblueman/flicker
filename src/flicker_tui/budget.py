@@ -57,3 +57,17 @@ def evaluate(phases, budgets):
                     )
                     break
     return failures
+
+
+# New model warnings need explicit review before strict runs can ignore them.
+ADVISORY = {"ignored OSC title", "synchronized output grouped by reads"}
+
+
+def verdict(report, strict):
+    if strict and not report["error"]:
+        material = sorted(set(report["warnings"]) - ADVISORY)
+        if material:
+            reason = "Strict evidence incomplete: " + ", ".join(material)
+            reason += ". Check terminal output or use supported controls."
+            return dict(report, exit_code=2, error=reason)
+    return report

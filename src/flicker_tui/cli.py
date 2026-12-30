@@ -10,10 +10,11 @@ from pathlib import Path
 
 from . import __version__, hydra, scenario, trace
 from .analysis import DISCLAIMER
+from .budget import verdict
 from .capture import capture
 from .demo import demo
 from .limits import Invalid, require, size
-from .present import safe, summary
+from .present import human, summary
 from .report import html
 
 
@@ -43,6 +44,11 @@ def parser():
         )
         sub.add_argument("--json", help="report path or - for JSON stdout")
         sub.add_argument("--html", help="standalone HTML report path")
+        if name in ("test", "replay"):
+            sub.add_argument(
+                "--strict", action="store_true",
+                help="exit 2 for model warnings affecting cell measurements, even over budget",
+            )
         if name == "replay":
             sub.add_argument("trace")
         if name == "test":
@@ -84,14 +90,14 @@ def run(a, command):
         "live commands require -- EXECUTABLE [ARG ...]",
     )
     if a.action == "demo":
-        return demo()
+        return None, demo()
     if a.action == "replay":
-        return trace.load(a.trace)[1]
+        return trace.load(a.trace)
     timing = dict(gap_ns=ns(a.gap_ms, 6, 60000), rapid_ns=ns(a.rapid_ms, 6, 60000))
     if a.record:
-        print(
+        human(
             "Private recording requested. Raw terminal bytes may contain secrets. Keep local.",
-            file=sys.stderr,
+            sys.stderr,
         )
         require(not Path(a.record).exists(), "recording path already exists")
     if a.action == "test":
@@ -114,9 +120,7 @@ def run(a, command):
             session, report = capture(command, dimensions, duration, **timing)
         else:
             session, report = hydra.convert(a.raw, a.index, dimensions, a.markers, **timing)
-    if a.record and report["exit_code"] != 2:
-        session.save(a.record, report)
-    return report
+    return session, report
 
 
 def failure(message):
@@ -125,6 +129,20 @@ def failure(message):
 
 def interrupt(*_):
     raise KeyboardInterrupt
+
+
+def write_reports(report, web, output):
+    if web:
+        try:
+            Path(web).write_text(html(report), encoding="utf8")
+        except (OSError, ValueError):
+            report = failure("cannot write HTML report")
+    if output and output != "-":
+        try:
+            Path(output).write_text(json.dumps(report) + "\n", encoding="utf8")
+        except (OSError, ValueError):
+            report = failure("cannot write JSON report")
+    return report
 
 
 def main(argv=None):
@@ -136,7 +154,7 @@ def main(argv=None):
         if "--json=-" in args or any(args[i : i + 2] == ["--json", "-"] for i in range(len(args)))
         else None
     )
-    web = None
+    web = record = None
     # Background shells may leave SIGINT ignored across exec. Handle explicit
     # interrupts just like termination requests so the owned PTY is cleaned up.
     old = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM)}
@@ -151,7 +169,9 @@ def main(argv=None):
         ]
         require(len(set(paths)) == len(paths), "input and output paths must be distinct")
         output, web = a.json, a.html
-        report = run(a, command)
+        record = getattr(a, "record", None)
+        session, report = run(a, command)
+        report = verdict(report, getattr(a, "strict", False))
     except Invalid as exc:
         report = failure(str(exc))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
@@ -161,19 +181,15 @@ def main(argv=None):
     finally:
         for sig, handler in old.items():
             signal.signal(sig, handler)
-    try:
-        if web:
-            Path(web).write_text(html(report), encoding="utf8")
-    except (OSError, ValueError):
-        report = failure("cannot write HTML report")
+    report = write_reports(report, web, output)
+    if record and report["exit_code"] != 2:
+        try:
+            session.save(record, report)
+        except (OSError, ValueError):
+            report = write_reports(failure("cannot write private recording"), web, output)
     if output == "-":
         print(json.dumps(report))
     else:
-        if output:
-            try:
-                Path(output).write_text(json.dumps(report) + "\n", encoding="utf8")
-            except (OSError, ValueError):
-                report = failure("cannot write JSON report")
         for line in summary(report):
-            print(safe(line), file=sys.stderr if report["exit_code"] == 2 else sys.stdout)
+            human(line, sys.stderr if report["exit_code"] == 2 else sys.stdout)
     return report["exit_code"]

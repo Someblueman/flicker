@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 from .limits import MAX_WORK, require, size
 
@@ -57,6 +57,17 @@ class Cell:
         )
 
 
+@dataclass(slots=True)
+class SavedCursor:
+    x: int = 0
+    y: int = 0
+    pen: Cell = field(default_factory=Cell)
+
+    def clamp(self, cols, rows):
+        self.x = min(self.x, cols - 1)
+        self.y = min(self.y, rows - 1)
+
+
 class Screen:
     """Primary and alternate buffers, DEC private modes and SGR attributes."""
 
@@ -71,7 +82,10 @@ class Screen:
         self.alternate = [[Cell() for _ in range(cols)] for _ in range(rows)]
         self.alt_active = False
         self.x = self.y = 0
-        self.saved = (0, 0)
+        self.csi_saved = [SavedCursor(), SavedCursor()]
+        self.dec_saved = [SavedCursor(), SavedCursor()]
+        self.return_cursor = SavedCursor()
+        self.last_graphic = None
         self.top, self.bottom = 0, rows - 1
         self.pending_wrap = False
         self.cursor_visible = True
@@ -79,6 +93,7 @@ class Screen:
         self.blank = Cell()
         self.autowrap = True
         self.g0_graphics = self.shift_graphics = False
+        self.g1_graphics = True
         self.state = "ground"
         self.params = ""
         self.intermediate = ""
@@ -108,7 +123,8 @@ class Screen:
         self.charge(2 * cols * rows)
         self._erased.clear()
         self.pending_wrap = False
-        self.saved = (min(self.saved[0], cols - 1), min(self.saved[1], rows - 1))
+        for cursor in (*self.csi_saved, *self.dec_saved, self.return_cursor):
+            cursor.clamp(cols, rows)
         for name in ("primary", "alternate"):
             old = getattr(self, name)
             new = [[Cell() for _ in range(cols)] for _ in range(rows)]
@@ -154,6 +170,14 @@ class Screen:
         elif self.state == "csi":
             self._csi(b)
         elif self.state == "osc":
+            # Inspect only the selector. Never retain title or payload bytes.
+            if self.osc_selector is not None:
+                if not self.osc_selector and b in b"012":
+                    self.osc_selector = chr(b)
+                else:
+                    title = self.osc_selector and b == ord(";")
+                    self.warnings.add("ignored OSC title" if title else "ignored OSC")
+                    self.osc_selector = None
             if b == 7:
                 self.state = "ground"
             elif b == 0x1B:
@@ -166,9 +190,14 @@ class Screen:
         elif self.state == "string_esc":
             self.state = "ground" if b == ord("\\") else "string"
         elif self.state == "charset":
+            if b not in b"B0":
+                self.warnings.add("unsupported charset")
             self.g0_graphics = b == ord("0")
             self.state = "ground"
         elif self.state == "charset1":
+            self.g1_graphics = b == ord("0")
+            if b not in b"B0":
+                self.warnings.add("unsupported charset")
             self.state = "ground"
 
     def _ground(self, b: int) -> None:
@@ -182,11 +211,13 @@ class Screen:
                     except UnicodeDecodeError:
                         self.warnings.add("invalid UTF-8")
                         self._print("?")
+                        self.last_graphic = ""
                     self.utf8.clear()
                 return
             self.utf8.clear()
             self.warnings.add("invalid UTF-8")
             self._print("?")
+            self.last_graphic = ""
         if b == 0x1B:
             self.state = "esc"
         elif b == 0x0E:
@@ -209,6 +240,15 @@ class Screen:
             self._print(chr(b))
         else:
             self.warnings.add("invalid UTF-8")
+            self.last_graphic = ""
+
+    def _snapshot(self):
+        return SavedCursor(self.x, self.y, replace(self.attr))
+
+    def _restore(self, cursor):
+        self.x, self.y = cursor.x, cursor.y
+        self.pending_wrap = False
+        self.attr = replace(cursor.pen)
 
     def _escape(self, b: int) -> None:
         c = chr(b)
@@ -217,7 +257,7 @@ class Screen:
             self.state, self.params, self.intermediate = "csi", "", ""
         elif c == "]":
             self.state, self.string_length = "osc", 0
-            self.warnings.add("ignored OSC")
+            self.osc_selector = ""
         elif c in "PX^_":
             self.state, self.string_length = "string", 0
             self.warnings.add("ignored control string")
@@ -226,10 +266,9 @@ class Screen:
         elif c == ")":
             self.state = "charset1"
         elif c == "7":
-            self.saved = (self.x, self.y)
+            self.dec_saved[self.alt_active] = self._snapshot()
         elif c == "8":
-            self.x, self.y = self.saved
-            self.pending_wrap = False
+            self._restore(self.dec_saved[self.alt_active])
         elif c == "M":
             if self.y == self.top:
                 self._scroll(-1)
@@ -350,10 +389,17 @@ class Screen:
             del row[self.cols :]
             if row[-1].width == 2:
                 row[-1] = Cell()
-        elif c == "s":
-            self.saved = (self.x, self.y)
-        elif c == "u":
-            self.x, self.y = self.saved
+        elif c == "s" and not values:
+            self.csi_saved[self.alt_active] = SavedCursor(self.x, self.y)
+        elif c == "u" and not values:
+            cursor = self.csi_saved[self.alt_active]
+            self._move(cursor.x, cursor.y)
+        elif c == "b" and len(values) <= 1:
+            if self.last_graphic == "":
+                self.warnings.add("unsupported REP glyph")
+            elif self.last_graphic is not None:
+                for _ in range(n):
+                    self._print(self.last_graphic)
         else:
             self.warnings.add("unsupported CSI")
 
@@ -367,13 +413,13 @@ class Screen:
                 if on and not self.alt_active:
                     self.alt_active = True
                     if v == 1049:
-                        self.saved = (self.x, self.y)
+                        self.return_cursor = self._snapshot()
                     self.charge(self.cols * self.rows)
                     self.alternate = [[Cell() for _ in range(self.cols)] for _ in range(self.rows)]
                 elif not on and self.alt_active:
                     self.alt_active = False
                     if v == 1049:
-                        self.x, self.y = self.saved
+                        self._restore(self.return_cursor)
             elif v == 7:
                 self.autowrap = on
                 self.pending_wrap = False
@@ -479,6 +525,8 @@ class Screen:
             row[end] = Cell()
 
     def _print(self, glyph: str) -> None:
+        # None denotes no predecessor. An empty string marks uncertain REP.
+        self.last_graphic = glyph if " " <= glyph <= "~" else ""
         width = 2 if unicodedata.east_asian_width(glyph) in ("W", "F") else 1
         if unicodedata.combining(glyph):
             x = self.x if self.pending_wrap else self.x - 1
@@ -490,7 +538,8 @@ class Screen:
                 self._write_cell(x, self.y, base.glyph + glyph, base.width)
             return
         width = min(width, self.cols)
-        if (self.g0_graphics or self.shift_graphics) and glyph in DEC_GRAPHICS:
+        graphics = self.g1_graphics if self.shift_graphics else self.g0_graphics
+        if graphics and glyph in DEC_GRAPHICS:
             glyph = DEC_GRAPHICS[glyph]
         if not self.autowrap:
             width = min(width, self.cols - self.x)
