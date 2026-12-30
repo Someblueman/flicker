@@ -140,3 +140,12 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(r["phases"]["startup"]["resizes"], [dict(ns=1, size=[4, 5])])
         self.assertEqual(trace.replay(s.lines(r["termination"]))[1], r)
         self.assertIn("Size changes", html(r))
+
+    def test_console_io_error(self):
+        from flicker_tui.present import human
+
+        with open(self.base / "closed", "w", encoding="ascii") as stream:
+            human("→\x1b", stream)
+        self.assertEqual((self.base / "closed").read_bytes(), b"\\u2192?\n")
+        with self.assertRaises(ValueError):
+            human("→", stream)

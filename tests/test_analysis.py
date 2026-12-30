@@ -171,3 +171,117 @@ class AnalysisTests(unittest.TestCase):
             self.assertEqual(s.analysis.screen.text(), expected)
         s, r = play([("output", 0, b"\x1b[?7l1234")], [2, 1])
         self.assertEqual(s.analysis.screen.text(), "14")
+
+    def test_rep_literal_equivalence(self):
+        for cols, count in [(80, 79), (4, 13), (1, 6)]:
+            prefix = b"\x1b[31mXX\r\x1b[KX"
+            literal = Screen(cols, 2)
+            literal.feed(prefix + b"X" * count)
+            data = prefix + f"\x1b[{count}b".encode()
+            for i in range(len(data) + 1):
+                s = Screen(cols, 2)
+                s.feed(data[:i])
+                s.feed(data[i:])
+                s.finish()
+                self.assertEqual(s.cells, literal.cells)
+                self.assertEqual((s.x, s.y, s.pending_wrap),
+                                 (literal.x, literal.y, literal.pending_wrap))
+                self.assertEqual(s.metrics, literal.metrics)
+                self.assertEqual(s.heat, literal.heat)
+                self.assertEqual(s.work, literal.work)
+
+    def test_rep_defaults_reset_and_limits(self):
+        s = Screen(5, 1)
+        s.feed(b"\x1b[3bX\x1b[b\x1b[0b")
+        self.assertEqual(s.text(), "XXX  ")
+        s.feed(b"\x1bc\x1b[3b")
+        self.assertEqual(s.metrics["writes"], 3)
+        with self.assertRaisesRegex(Invalid, "parameter"):
+            s.feed(b"X\x1b[65536b")
+        s = Screen(1, 200)
+        with self.assertRaisesRegex(Invalid, "work limit"):
+            s.feed(b"X\x1b[65535b")
+        self.assertLess(s.metrics["writes"], 65535)
+
+    def test_uncertain_rep(self):
+        for glyph in ["界", "e\u0301"]:
+            s = Screen(10, 2)
+            s.feed(glyph.encode())
+            before = s.metrics.copy()
+            s.feed(b"\x1b[3b")
+            self.assertEqual(before, s.metrics)
+            self.assertIn("unsupported REP glyph", s.warnings)
+
+    def test_saved_pen_and_positions(self):
+        s = Screen(8, 4)
+        s.feed(b"\x1b[4;8H\x1b[1;2;3;4;7;8;9;38;2;1;2;3;48;5;42m\x1b7")
+        s.feed(b"\x1b[H\x1b[s\x1b[22;23;24;27;28;29;31;42m\x1b8")
+        self.assertEqual(s.attr, Cell(fg=(1, 2, 3), bg=42, bold=True, dim=True, italic=True,
+                                      underline=True, reverse=True, hidden=True, strike=True))
+        s.feed(b"\x1b[32m\x1b[u")
+        self.assertEqual((s.x, s.y, s.attr.fg), (0, 0, 2))
+        s.feed(b"\x1b8\x1b[s")
+        self.assertEqual(s.attr.fg, (1, 2, 3))
+        s.resize(3, 2)
+        s.resize(8, 4)
+        for restore in (b"\x1b8", b"\x1b[u"):
+            s.feed(b"\x1b[H" + restore)
+            self.assertEqual((s.x, s.y), (2, 1))
+        s.feed(b"\x1bc\x1b8\x1b[u")
+        self.assertEqual((s.x, s.y, s.attr), (0, 0, Cell()))
+
+    def test_per_buffer_saves(self):
+        for mode in (47, 1047, 1049):
+            s = Screen(8, 4)
+            s.feed(b"\x1b[31mA\x1b7\x1b[sB" + f"\x1b[?{mode}h".encode())
+            s.feed(b"\x1b[32m\x1b[H\x1b7\x1b[s\x1b[34m")
+            s.feed(f"\x1b[?{mode}l".encode())
+            if mode == 1049:
+                self.assertEqual((s.x, s.attr.fg), (2, 1))
+            s.feed(b"\x1b8")
+            self.assertEqual((s.x, s.attr.fg), (1, 1))
+            s.feed(b"\x1b[H\x1b[u")
+            self.assertEqual(s.x, 1)
+        s.feed(b"\x1b[4;8H\x1b[?1049h")
+        s.resize(2, 2)
+        s.feed(b"\x1b[?1049l")
+        self.assertEqual((s.x, s.y), (1, 1))
+
+    def test_late_repaint_attribution(self):
+        # Script PTY reads in observer time. Only the shutdown marker moves.
+        for observation, expected in [(0, 0), (150, 1)]:
+            events = [
+                ("output", 0, b"Jobs: 7"),
+                ("phase", 1, "update"),
+                ("output", 2, b"\x1b[1;7H8"),
+                ("phase", 2 + observation * 1_000_000, "shutdown"),
+                ("output", 60_000_002, b"\x1b[2J\x1b[HJobs: 8"),
+            ]
+            _, r = play(sorted(events, key=lambda e: e[1]),
+                        budgets={"update": {"max_full_clears": 0}})
+            self.assertEqual(r["phases"]["update"]["full_clears"], expected)
+            self.assertEqual(r["phases"]["shutdown"]["full_clears"], 1 - expected)
+            self.assertEqual(r["exit_code"], expected)
+
+    def test_rep_heat_and_rapid(self):
+        s = Screen(3, 1)
+        s.feed(b"XXX\r\x1b[KX\x1b[2b\rX\x1b[2b")
+        self.assertEqual(s.metrics["rapid"], 3)
+        self.assertEqual(s.heat, {0: 1, 1: 1, 2: 1})
+
+    def test_split_title_and_unknown_control(self):
+        s = Screen(5, 1)
+        for b in b"\x1b]0;private\x1b\\\x1b]1;private\x07\x1b]2;private\x07":
+            s.feed(bytes([b]))
+        s.finish()
+        self.assertEqual(s.warnings, {"ignored OSC title"})
+        s.feed(b"\x1b]20;private\x07")
+        self.assertIn("ignored OSC", s.warnings)
+
+    def test_charset_confidence(self):
+        s = Screen(5, 1)
+        s.feed(b"\x1b)0\x0eq\x1b[b\x1b)Bq")
+        self.assertEqual(s.text(), "──q  ")
+        self.assertFalse(s.warnings)
+        s.feed(b"\x1b(Z")
+        self.assertIn("unsupported charset", s.warnings)

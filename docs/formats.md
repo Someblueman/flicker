@@ -155,3 +155,38 @@ scrolls and structural edits invalidate candidates conservatively.
   output is annotated but grouping still follows reads. There are no device
   replies. Read timing reflects PTY buffering, the observer and OS scheduling.
   Use representative sizes and repeat live comparisons.
+
+### Repeat and restore
+
+CSI Ps b (REP) paints the preceding printable ASCII character Ps additional
+times using the active rendition, the normal wrap and scroll rules and the
+same work limit. Omitted or zero Ps means one. With no preceding graphic
+(including after RIS), REP does nothing. Non-ASCII and combining predecessors
+are outside this subset. Their repetitions are skipped with a material
+warning, so ordinary totals can undercount. Only bytes read contribute to
+`bytes`. A read boundary does not reset the parser or repeat state.
+
+CSI s and CSI u save and restore position. ESC 7 and ESC 8 also save and
+restore tracked rendition by value. Restores cancel pending wrap. The model
+keeps separate saves per family and buffer, with a separate position and
+rendition for return from alternate mode 1049. Resize clamps saved positions
+and RIS resets them.
+
+### Confidence policy
+
+Ordinary tests and replays report warnings about unsupported complete
+sequences and still evaluate budgets. With `--strict`, only title or icon
+changes (OSC 0, 1 or 2) and synchronized output annotations remain advisory.
+These do not change modelled cells or the read-based grouping rule. All
+other warnings are material because they can affect placement, width,
+style, erasure or subsequent counts. These include invalid UTF-8, unsupported
+REP glyphs, unknown ESC or CSI commands, private modes, unsupported colours
+and other discarded control strings. Diagnostics use fixed categories and
+omit payloads. Strict mode cannot detect every difference from an emulator.
+
+Exit 0 means complete under the chosen policy and within budget. Exit 1
+indicates a measured breach. Exit 2 covers invalid input, operational errors
+and material strict uncertainty, even when `failures` also lists breaches.
+See `error` for the reason. No completed trace is saved on exit 2. Policy
+is selected at evaluation time, so `flicker replay --strict FILE` can check
+an ordinary v1 recording without changing its header or checksum.

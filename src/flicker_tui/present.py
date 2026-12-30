@@ -38,3 +38,11 @@ def summary(r):
         if r.get("warnings"):
             yield "Model notes  " + ", ".join(r["warnings"])
     yield DISCLAIMER
+
+
+def human(line, stream):
+    text = safe(line)
+    encoding = getattr(stream, "encoding", None)
+    if encoding:
+        text = text.encode(encoding, errors="backslashreplace").decode(encoding)
+    print(text, file=stream)

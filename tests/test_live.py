@@ -309,3 +309,110 @@ time.sleep(4)
             r = json.loads(self.cli(2, "profile", "--json", "-", "--", PY, "-c", code).stdout)
             self.assertEqual(r["termination"]["status"], status)
             self.assertIsNotNone(r["error"])
+
+    def stream(self, data, cols=80, encoding="utf-8", *options):
+        self.scenario.write_text(json.dumps({
+            "version": 1, "size": [cols, 2], "timeout_ms": 5000,
+            "steps": [{"wait_for": "X"}],
+            "budgets": {"startup": {"max_writes": 10, "max_unchanged_per_screen": 0}},
+        }))
+        report = self.tmp / "report.json"
+        p = subprocess.run(
+            [*CLI, "test", "--scenario", self.scenario, "--json", report, *options,
+             "--", PY, "-c", f"import os; os.write(1, {data!r})"],
+            env=dict(os.environ, PYTHONIOENCODING=encoding), capture_output=True, timeout=10,
+        )
+        return p, json.loads(report.read_bytes())
+
+    def check_stream(self, data, cols, encoding, expected):
+        p, report = self.stream(data, cols, encoding)
+        phase = report["phases"]["startup"]
+        self.assertEqual((phase["writes"], phase["unchanged"], p.returncode), expected)
+        self.assertEqual(report["exit_code"], p.returncode)
+        self.assertEqual(report["termination"]["status"], 0)
+        self.assertNotIn(b"Traceback", p.stdout + p.stderr)
+        self.assertEqual(phase["bytes"], len(data))
+        if p.returncode:
+            metric = "writes" if expected[0] > 10 else "unchanged_per_screen"
+            self.assertEqual([f["metric"] for f in report["failures"]], [metric])
+            self.assertIn(metric.encode(), p.stdout)
+
+    def test_single(self):
+        self.check_stream(b"X", 80, "utf-8", (1, 0, 0))
+
+    def test_literal_row(self):
+        self.check_stream(b"X" * 80, 80, "utf-8", (80, 0, 1))
+
+    def test_home(self):
+        self.check_stream(b"XBCD\x1b[HX", 4, "utf-8", (5, 1, 1))
+
+    def test_rep(self):
+        self.check_stream(b"X\x1b[79b", 80, "utf-8", (80, 0, 1))
+
+    def test_csi_restore(self):
+        self.check_stream(b"\x1b[sXBCD\x1b[uX", 4, "utf-8", (5, 1, 1))
+
+    def test_dec_restore(self):
+        self.check_stream(b"\x1b[31m\x1b7X\x1b[32m\x1b8X", 80, "utf-8", (2, 1, 1))
+
+    def test_ascii(self):
+        self.check_stream(b"X", 80, "ascii", (1, 0, 0))
+
+    def test_strict_live_replay(self):
+        for i, (data, ordinary, strict) in enumerate([
+            (b"X\x1b[1z", 0, 2),
+            (b"X\x1b]2;PRIVATE_TITLE\x07", 0, 0),
+            (b"X\x1b[79b", 1, 1),
+            (b"X\x1b[79b\x1b[1z", 1, 2),
+            (b"X\x1b]99;PRIVATE_TITLE\x07", 0, 2),
+            (b"X\x1b[?9999h", 0, 2),
+            ("X界\x1b[2b".encode(), 0, 2),
+        ]):
+            with self.subTest(case=i):
+                record = self.tmp / f"ordinary{i}"
+                p, r = self.stream(data, 80, "utf-8", "--record", record)
+                self.assertEqual(p.returncode, ordinary)
+                self.assertEqual(record.stat().st_mode & 0o177, 0)
+                replay = self.cli(ordinary, "replay", record, "--json", "-")
+                self.assertEqual(json.loads(replay.stdout), r)
+                replay = self.cli(strict, "replay", record, "--strict", "--json", "-")
+                checked = json.loads(replay.stdout)
+                self.assertEqual(checked["failures"], r["failures"])
+                private = self.tmp / f"strict{i}"
+                web = self.tmp / "report.html"
+                p, live = self.stream(data, 80, "ascii", "--strict", "--record", private,
+                                      "--html", web)
+                self.assertEqual(p.returncode, strict)
+                self.assertEqual(live["exit_code"], strict)
+                self.assertEqual(live["error"], checked["error"])
+                self.assertNotIn("PRIVATE_TITLE", web.read_text(encoding="utf8") + replay.stdout)
+                self.assertNotIn("os.write", replay.stdout)
+                if strict == 2:
+                    self.assertFalse(private.exists())
+                    self.assertIn("Strict evidence incomplete", live["error"])
+                    self.assertIn(live["error"].encode(), p.stderr)
+                    self.assertIn(live["error"], web.read_text(encoding="utf8"))
+                else:
+                    again = self.cli(strict, "replay", private, "--strict", "--json", "-")
+                    self.assertEqual(json.loads(again.stdout), live)
+
+    def test_console_encodings(self):
+        for encoding in ("ascii", "utf-8"):
+            with patch.dict(os.environ, PYTHONIOENCODING=encoding):
+                demo = self.cli(0, "demo")
+                self.assertEqual("→" in demo.stdout, encoding == "utf-8")
+                for data, code in [(b"X", 0), (b"X\x1b[79b", 1), (b"X\x1b[", 2)]:
+                    p, r = self.stream(data, 80, encoding)
+                    self.assertEqual((p.returncode, r["exit_code"]), (code, code))
+                    self.assertNotIn(b"Traceback", p.stderr + p.stdout)
+                    self.assertTrue(p.stderr if code == 2 else p.stdout)
+                    result = self.cli(code, "test", "--scenario", self.scenario,
+                                       "--json", "-", "--", PY, "-c",
+                                       f"import os; os.write(1, {data!r})")
+                    self.assertEqual(json.loads(result.stdout)["exit_code"], code)
+
+    def test_report_error_skips_recording(self):
+        record = self.tmp / "private"
+        p, r = self.stream(b"X", 80, "utf-8", "--record", record, "--html", self.tmp)
+        self.assertEqual((p.returncode, r["exit_code"]), (2, 2))
+        self.assertFalse(record.exists())
