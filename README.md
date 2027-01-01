@@ -118,6 +118,38 @@ Enter, then waits for `Jobs: 8` on the current screen. The check works even
 when the app only sends the new digit. Quitting happens in a separate
 `shutdown` phase.
 
+### Compare two reports offline (unreleased)
+
+Use a checkout containing this change. The v0.1.0 wheel above can **produce**
+the two reports, but the comparator needs the new source. Try this from the
+checkout root with Python 3.11 or newer.
+
+```sh
+export PYTHONPATH="$PWD/src"
+python3 -m flicker_tui test --scenario examples/counter.json --json base.json \
+  -- python3 examples/counter.py efficient
+status=0
+python3 -m flicker_tui test --scenario examples/counter.json --json head.json \
+  -- python3 examples/counter.py wasteful || status=$?
+test "$status" -eq 1
+python3 -m flicker_tui compare base.json head.json --strict \
+  --policy examples/repaint-policy.json --json comparison.json --markdown comparison.md
+```
+
+**FAIL (exit 1)**. In `update`, writes rose from 1 to 1,927 (+1,926,
++192,600%). Of those, 1,915 were unchanged writes, up from zero. The new
+full clear and the write count each breach both limits. Reverse the files
+and the efficient candidate passes. The labels here are unverified because
+we ran two modes of the same app.
+
+With this checkout installed (`python -m pip install .` in a fresh venv),
+use `flicker compare base.json head.json` anywhere. No network or Git checkout
+is needed. Without a [policy](examples/repaint-policy.json), differences are
+informational and the candidate’s existing budgets still gate the result.
+Use `--json -` for one machine-readable document. Exit 2 means evidence
+is incomplete or incompatible. See [comparison formats](docs/comparison.md)
+and the [base-tip versus PR-head workflow](examples/ci/README.md).
+
 ### Catch a delayed redraw
 
 `wait_for` sees a match on the current screen. The child may still repaint.
@@ -236,6 +268,11 @@ raw bytes and screen text. Choose public phase names and review reports
 before sharing. There’s no telemetry.
 
 ## GitHub Actions
+
+For **two revisions**, see the [downstream example](examples/ci/README.md).
+It runs each commit separately, writes the comparison to the Actions job
+summary and optionally updates one PR comment.
+
 
 Commit a synthetic scenario as `ci/counter.json` in your app. This check
 installs the v0.1.0 wheel and runs `python app.py`. Replace that

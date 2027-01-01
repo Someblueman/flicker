@@ -190,3 +190,10 @@ and material strict uncertainty, even when `failures` also lists breaches.
 See `error` for the reason. No completed trace is saved on exit 2. Policy
 is selected at evaluation time, so `flicker replay --strict FILE` can check
 an ordinary v1 recording without changing its header or checksum.
+
+## Comparing measurements
+
+A v1 report can additionally carry versioned `provenance` when explicitly
+labelled. See [saved comparisons](comparison.md) for its fields, migration
+from v0.1, the policy format and the separate comparison document. Scenario
+and trace formats, including the checksum domain, are unchanged.

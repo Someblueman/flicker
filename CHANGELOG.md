@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* Compare two saved v1 reports offline by phase with signed deltas, optional
+  increase allowances and separate absolute and relative failures.
+* Label tests and replays with explicit revisions and public scenario IDs.
+  Existing unlabelled reports and v1 trace checksums continue to work.
+* Add bounded GitHub summaries, a two-commit runner and downstream examples
+  for read-only PR measurement and an optional trusted summary comment.
+
 ## 0.1.0 — 2026-12-30
 
 * Extracted Hydra's Python terminal model and timestamped refresh analysis.
