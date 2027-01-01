@@ -50,7 +50,22 @@ jobs:
           python -c 'from importlib.metadata import version; from flicker_tui import __version__; assert version("flicker-tui") == __version__'
           flicker --version
           python -m flicker_tui demo --html demo.html
-          flicker test --scenario "$GITHUB_WORKSPACE/examples/counter.json" -- python "$GITHUB_WORKSPACE/examples/counter.py" efficient
+          flicker test --json base.json --scenario "$GITHUB_WORKSPACE/examples/counter.json" -- python "$GITHUB_WORKSPACE/examples/counter.py" efficient
           result=0
-          flicker test --scenario "$GITHUB_WORKSPACE/examples/counter.json" -- python "$GITHUB_WORKSPACE/examples/counter.py" wasteful || result=$?
+          flicker test --json head.json --scenario "$GITHUB_WORKSPACE/examples/counter.json" -- python "$GITHUB_WORKSPACE/examples/counter.py" wasteful || result=$?
           test "$result" -eq 1
+          result=0
+          flicker compare base.json head.json --strict \
+            --policy "$GITHUB_WORKSPACE/examples/repaint-policy.json" \
+            --markdown comparison.md --json comparison.json || result=$?
+          cat comparison.md >> "$GITHUB_STEP_SUMMARY"
+          test "$result" -eq 1
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path("comparison.json").read_text())
+          assert data["exit_code"] == 1
+          assert len(data["absolute_failures"]) == len(data["relative_failures"]) == 2
+          assert data["rows"][0]["delta"] == 1926
+          PY
+          flicker compare head.json base.json --strict --policy "$GITHUB_WORKSPACE/examples/repaint-policy.json"
