@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "phases": {
+    "update": {
+      "writes": {"max_increase": 10, "max_increase_pct": 15},
+      "full_clears": {"max_increase": 0},
+      "rapid": {"max_increase": 2}
+    }
+  }
+}

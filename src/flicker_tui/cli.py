@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import __version__, hydra, scenario, trace
+from . import __version__, compare_cli, evidence, hydra, scenario, trace
 from .analysis import DISCLAIMER
 from .budget import verdict
 from .capture import capture
@@ -28,6 +28,7 @@ def parser():
     p.add_argument("--version", action="version", version="Flicker " + __version__)
     subs = p.add_subparsers(dest="action", required=True)
     for name, description in [
+        ("compare", "Compare saved BASE and HEAD measurements offline"),
         ("demo", "Compare four synthetic counter updates"),
         ("profile", "Sample a trusted executable in a PTY"),
         ("test", "Check a trusted executable against scenario budgets"),
@@ -43,8 +44,13 @@ def parser():
             epilog="Append -- EXECUTABLE [ARG ...] (no shell)." if live else None,
         )
         sub.add_argument("--json", help="report path or - for JSON stdout")
+        if name == "compare":
+            compare_cli.arguments(sub)
+            continue
         sub.add_argument("--html", help="standalone HTML report path")
         if name in ("test", "replay"):
+            sub.add_argument("--revision", metavar="FULL_SHA", help="public full commit ID")
+            sub.add_argument("--scenario-id", metavar="PUBLIC_ID", help="public scenario label")
             sub.add_argument(
                 "--strict", action="store_true",
                 help="exit 2 for model warnings affecting cell measurements, even over budget",
@@ -91,8 +97,14 @@ def run(a, command):
     )
     if a.action == "demo":
         return None, demo()
+    meta = None
+    if a.action in ("test", "replay") and (a.revision is not None or a.scenario_id is not None):
+        meta = evidence.identity(a.revision, a.scenario_id)
     if a.action == "replay":
-        return trace.load(a.trace)
+        session, report = trace.load(a.trace)
+        if meta:
+            report["provenance"] = meta
+        return session, report
     timing = dict(gap_ns=ns(a.gap_ms, 6, 60000), rapid_ns=ns(a.rapid_ms, 6, 60000))
     if a.record:
         human(
@@ -111,6 +123,8 @@ def run(a, command):
             required,
             **timing,
         )
+        if meta:
+            report["provenance"] = dict(meta, actions=evidence.actions(plan))
     else:
         require(re.fullmatch("[0-9]{1,3}x[0-9]{1,3}", a.size), "invalid size (use COLSxROWS)")
         dimensions = size(list(map(int, a.size.split("x"))))
@@ -160,6 +174,8 @@ def main(argv=None):
     old = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
         a = parser().parse_args(args)
+        if a.action == "compare":
+            return compare_cli.main(a, command)
         paths = [
             Path(p).resolve()
             for key, p in vars(a).items()
@@ -181,6 +197,8 @@ def main(argv=None):
     finally:
         for sig, handler in old.items():
             signal.signal(sig, handler)
+    if args[:1] == ["compare"]:
+        return compare_cli.emit(compare_cli.Comparison(error=report["error"]), output, None)
     report = write_reports(report, web, output)
     if record and report["exit_code"] != 2:
         try:

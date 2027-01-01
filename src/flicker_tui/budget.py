@@ -63,9 +63,13 @@ def evaluate(phases, budgets):
 ADVISORY = {"ignored OSC title", "synchronized output grouped by reads"}
 
 
+def material_warnings(warnings):
+    return set(warnings) - ADVISORY
+
+
 def verdict(report, strict):
     if strict and not report["error"]:
-        material = sorted(set(report["warnings"]) - ADVISORY)
+        material = sorted(material_warnings(report["warnings"]))
         if material:
             reason = "Strict evidence incomplete: " + ", ".join(material)
             reason += ". Check terminal output or use supported controls."
