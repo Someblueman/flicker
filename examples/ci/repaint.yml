@@ -1,0 +1,75 @@
+name: Repaint comparison
+on: [pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: repaint-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  base:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      report: ${{ steps.capture.outputs.report }}
+    steps: &capture
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ github.job == 'head' && github.event.pull_request.head.repo.full_name || github.repository }}
+          ref: ${{ github.job == 'head' && github.event.pull_request.head.sha || github.event.pull_request.base.sha }}
+          path: target
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11.14'
+      - id: capture
+        working-directory: target
+        env:
+          SHA: ${{ github.job == 'head' && github.event.pull_request.head.sha || github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SHA"
+          python -I ../trusted/ci/repaint.py measure "$SHA"
+
+  head:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      report: ${{ steps.capture.outputs.report }}
+    steps: *capture
+
+  compare:
+    needs: [base, head]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11.14'
+      - name: Summarize and gate
+        id: summary
+        env:
+          BASE: ${{ needs.base.outputs.report }}
+          HEAD: ${{ needs.head.outputs.report }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CAPTURES_OK: ${{ needs.base.result == 'success' && needs.head.result == 'success' }}
+          PR: ${{ github.event.pull_request.number }}
+          ENABLE_COMMENT: ${{ vars.FLICKER_COMMENT == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: python -I ci/repaint.py summarize
+      - uses: actions/upload-artifact@v6
+        if: always() && steps.summary.outputs.packet == 'ready'
+        continue-on-error: true
+        with:
+          name: flicker-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/numeric.json
+          retention-days: 1

@@ -416,3 +416,60 @@ time.sleep(4)
         p, r = self.stream(b"X", 80, "utf-8", "--record", record, "--html", self.tmp)
         self.assertEqual((p.returncode, r["exit_code"]), (2, 2))
         self.assertFalse(record.exists())
+
+
+class ComparisonJourney(unittest.TestCase):
+    def test_real_measurements_and_replay_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = [root / "base.json", root / "head.json"]
+            shas = ["a" * 40, "b" * 40]
+            for path, sha, mode, code in zip(paths, shas, ("efficient", "wasteful"), (0, 1)):
+                record = path.with_suffix(".jsonl")
+                labels = ["--revision", sha, "--scenario-id", "counter"]
+                p = subprocess.run([*CLI, "test", "--scenario", PLAN, *labels, "--record", record,
+                                    "--json", path, "--", PY, EXAMPLE, mode], capture_output=True)
+                self.assertEqual(p.returncode, code, p.stderr)
+                report = json.loads(path.read_bytes())
+                self.assertEqual(report["provenance"]["revision"], sha)
+                for private in ("Jobs:", "n\\n", str(EXAMPLE), mode):
+                    self.assertNotIn(private, json.dumps(report))
+                self.assertNotIn(sha, record.read_text())
+                replay = subprocess.run([*CLI, "replay", record, *labels, "--json", "-"],
+                                        capture_output=True)
+                self.assertEqual(replay.returncode, code)
+                del report["provenance"]["actions"]
+                self.assertEqual(report, json.loads(replay.stdout))
+
+            def compare(inputs, expected, code, *options):
+                p = subprocess.run([*CLI, "compare", *inputs, "--strict", "--expect",
+                                    *expected, "counter", "--json", "-", *options],
+                                   capture_output=True, timeout=10)
+                self.assertEqual(p.returncode, code, p.stderr)
+                data = json.loads(p.stdout)
+                self.assertEqual(data["exit_code"], code)
+                return data
+
+            result = compare(paths, shas, 1)
+            self.assertFalse(result["relative_failures"])
+            self.assertEqual(len(result["absolute_failures"]), 2)
+            rows = {r["metric"]: r for r in result["rows"] if r["phase"] == "update"}
+            for metric, values in [("writes", (1, 1927, 1926, 192600)),
+                                   ("unchanged", (0, 1915, 1915, None)),
+                                   ("full_clears", (0, 1, 1, None))]:
+                row = rows[metric]
+                self.assertEqual(tuple(row[k] for k in ("base", "head", "delta", "percentage")), values)
+            policy = ["--policy", PLAN.parent / "repaint-policy.json"]
+            self.assertEqual(len(compare(paths, shas, 1, *policy)["relative_failures"]), 2)
+            reverse = compare(paths[::-1], shas[::-1], 0, *policy)
+            self.assertEqual(len(reverse["baseline_failures"]), 2)
+            self.assertEqual(reverse["rows"][0]["delta"], -1926)
+            compare(paths, shas[::-1], 2)
+
+    def test_invalid_labels_prevent_launch(self):
+        for option, value in [("--revision", "deadbeef"), ("--revision", "0" * 40),
+                              ("--scenario-id", "bad@name"), ("--scenario-id", "x" * 41)]:
+            p = subprocess.run([*CLI, "test", "--scenario", PLAN, option, value, "--json", "-",
+                                "--", PY, EXAMPLE, "efficient"], capture_output=True)
+            self.assertEqual(p.returncode, 2)
+            self.assertNotIn("phases", json.loads(p.stdout))
